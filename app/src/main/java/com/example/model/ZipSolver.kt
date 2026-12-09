@@ -1,15 +1,12 @@
 package com.example.model
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -26,11 +23,19 @@ enum class ZipSolveMode(val rawValue: String) {
     SEQUENTIAL("Sequential")
 }
 
+data class ZipWorkerTrace(
+    val workerIndex: Int,
+    val frames: List<List<GridPoint>>,
+    val isWinner: Boolean,
+    val nodesExplored: Int
+)
+
 data class ZipSolveMetrics(
     val mode: ZipSolveMode,
     val workerCount: Int,
     val elapsedMilliseconds: Double,
-    val nodesExplored: Int
+    val nodesExplored: Int,
+    val workerTraces: List<ZipWorkerTrace> = emptyList()
 ) {
     val formattedDuration: String
         get() = when {
@@ -52,7 +57,7 @@ sealed class ZipSolverException(message: String) : Exception(message) {
 
 object ZipWorkerPool {
     val workerCount: Int
-        get() = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        get() = 4
 
     suspend fun <T> raceFirstSuccess(
         items: List<List<GridPoint>>,
@@ -153,6 +158,8 @@ object ZipSolver {
         prefix: List<GridPoint> = emptyList(),
         nodeLimit: Int,
         maxSolutions: Int,
+        traceFrames: MutableList<List<GridPoint>>? = null,
+        maxTraceFrames: Int = 140,
         isCancelled: () -> Boolean = { false }
     ): ZipSolverResult {
         val emptyOutcome = ZipSolverResult(emptyList(), hitLimit = false, nodes = 0)
@@ -247,6 +254,23 @@ object ZipSolver {
         var stop = false
         val solutions = ArrayList<IntArray>()
 
+        fun snapshotPath(): List<GridPoint> = List(visitedCount) { i ->
+            val cell = path[i]
+            GridPoint(cell / size, cell % size)
+        }
+
+        if (traceFrames != null && traceFrames.isEmpty()) {
+            traceFrames.add(snapshotPath())
+        }
+
+        fun recordTrace(stepNode: Int) {
+            if (traceFrames == null) return
+            if (traceFrames.size >= maxTraceFrames) return
+            if (traceFrames.size < 68 || (stepNode and 1) == 0) {
+                traceFrames.add(snapshotPath())
+            }
+        }
+
         fun isViable(current: Int, mask: ULong, previous: Int): Boolean {
             val free = mask.inv() and fullMask
             val currentBit = bit(current)
@@ -306,6 +330,9 @@ object ZipSolver {
             if (visitedCount == cellCount) {
                 if (current == end && nextCheckpoint == total + 1) {
                     solutions.add(path.copyOf(visitedCount))
+                    if (traceFrames != null) {
+                        traceFrames.add(snapshotPath())
+                    }
                     if (solutions.size >= maxSolutions) stop = true
                 }
                 return
@@ -350,7 +377,6 @@ object ZipSolver {
                 candCount += 1
             }
 
-            // Sort up to 4 candidates by degree ascending, tie-break by index ascending.
             for (i in 1 until candCount) {
                 val ci = candIndex[i]
                 val cd = candDegree[i]
@@ -371,11 +397,15 @@ object ZipSolver {
                 val cIdx = candIndex[i]
                 val newMask = mask or bit(cIdx)
                 path[visitedCount++] = cIdx
+                recordTrace(nodes)
                 if (isViable(cIdx, newMask, current)) {
                     recurse(cIdx, newMask, candUpcoming[i])
                 }
                 if (stop) return
                 visitedCount--
+                if (traceFrames != null && traceFrames.size < maxTraceFrames && i + 1 < candCount) {
+                    traceFrames.add(snapshotPath())
+                }
             }
         }
 
@@ -487,7 +517,7 @@ object ZipSolver {
                 }
             }
             if (nextFrontier.isEmpty()) break
-            if (frontier.size >= 2 && nextFrontier.size < frontier.size && nextFrontier.size < 2) {
+            if (frontier.size >= 2 && nextFrontier.size < frontier.size && nextFrontier.size < workers) {
                 break
             }
             frontier = nextFrontier
@@ -514,41 +544,149 @@ object ZipSolver {
 
         val activeWorkers = minOf(workers, frontier.size)
         val perBranchLimit = maxOf(100_000, nodeLimit / maxOf(1, frontier.size))
-        val exploredNodes = AtomicInteger(0)
-        val exhaustedBudget = AtomicBoolean(false)
-
-        val found = ZipWorkerPool.raceFirstSuccess(frontier, maxWorkers = activeWorkers) { branch, isWorkerCancelled ->
-            val result = search(
-                size = size,
-                checkpoints = checkpoints,
-                walls = walls,
-                prefix = branch,
-                nodeLimit = perBranchLimit,
-                maxSolutions = 1,
-                isCancelled = { !ctx.isActive || isWorkerCancelled() }
-            )
-            exploredNodes.addAndGet(result.nodes)
-            if (result.hitLimit && !isWorkerCancelled()) {
-                exhaustedBudget.set(true)
-            }
-            result.solutions.firstOrNull()
+        val buckets = List(activeWorkers) { ArrayList<List<GridPoint>>() }
+        frontier.forEachIndexed { idx, branch ->
+            buckets[idx % activeWorkers].add(branch)
         }
 
-        val elapsed = (System.nanoTime() - start) / 1_000_000.0
-        if (found == null) {
-            throw if (exhaustedBudget.get()) {
+        val raceResult = runParallelRaceWithTraces(
+            size = size,
+            checkpoints = checkpoints,
+            walls = walls,
+            buckets = buckets,
+            perBranchLimit = perBranchLimit,
+            expansionNodes = expansionNodes,
+            startNano = start
+        )
+        return raceResult
+    }
+
+    private suspend fun runParallelRaceWithTraces(
+        size: Int,
+        checkpoints: Map<Int, GridPoint>,
+        walls: Set<ZipWall>,
+        buckets: List<List<List<GridPoint>>>,
+        perBranchLimit: Int,
+        expansionNodes: Int,
+        startNano: Long
+    ): Pair<List<GridPoint>, ZipSolveMetrics> = coroutineScope {
+        val activeWorkers = buckets.size
+        val exploredNodes = AtomicInteger(0)
+        val exhaustedBudget = AtomicBoolean(false)
+        val winnerFound = AtomicBoolean(false)
+        val winnerIndex = AtomicInteger(-1)
+        val winningSolution = arrayOfNulls<List<GridPoint>>(1)
+        val finishNanos = longArrayOf(0L)
+
+        val workerTracesArray = arrayOfNulls<ZipWorkerTrace>(activeWorkers)
+
+        val jobs = buckets.mapIndexed { wIdx, assignedBranches ->
+            launch(Dispatchers.Default) {
+                val trace = ArrayList<List<GridPoint>>(160)
+                assignedBranches.firstOrNull()?.let { firstPrefix ->
+                    for (len in 1..firstPrefix.size) {
+                        trace.add(firstPrefix.subList(0, len))
+                    }
+                }
+                var workerNodes = 0
+                var didWin = false
+
+                for (branch in assignedBranches) {
+                    if (!isActive || winnerFound.get()) break
+                    val result = search(
+                        size = size,
+                        checkpoints = checkpoints,
+                        walls = walls,
+                        prefix = branch,
+                        nodeLimit = perBranchLimit,
+                        maxSolutions = 1,
+                        traceFrames = trace,
+                        maxTraceFrames = 140,
+                        isCancelled = { !isActive || winnerFound.get() }
+                    )
+                    workerNodes += result.nodes
+                    exploredNodes.addAndGet(result.nodes)
+                    if (result.hitLimit && !winnerFound.get()) {
+                        exhaustedBudget.set(true)
+                    }
+                    val sol = result.solutions.firstOrNull()
+                    if (sol != null && winnerFound.compareAndSet(false, true)) {
+                        winningSolution[0] = sol
+                        finishNanos[0] = System.nanoTime()
+                        winnerIndex.set(wIdx)
+                        didWin = true
+                        if (trace.lastOrNull() != sol) {
+                            trace.add(sol)
+                        }
+                        break
+                    }
+                }
+
+                // Ensure non-winning workers also display a brief authentic maze walk if winner finished in < 20 steps
+                if (!didWin && trace.size < 22 && isActive) {
+                    val sampleBranch = assignedBranches.firstOrNull()
+                    if (sampleBranch != null) {
+                        search(
+                            size = size,
+                            checkpoints = checkpoints,
+                            walls = walls,
+                            prefix = sampleBranch,
+                            nodeLimit = 36,
+                            maxSolutions = 1,
+                            traceFrames = trace,
+                            maxTraceFrames = 48,
+                            isCancelled = { !isActive }
+                        )
+                    }
+                }
+
+                workerTracesArray[wIdx] = ZipWorkerTrace(
+                    workerIndex = wIdx,
+                    frames = normalizeWorkerFrames(trace),
+                    isWinner = didWin,
+                    nodesExplored = workerNodes
+                )
+            }
+        }
+
+        jobs.forEach { it.join() }
+
+        val endNano = if (finishNanos[0] > 0L) finishNanos[0] else System.nanoTime()
+        val elapsed = (endNano - startNano) / 1_000_000.0
+        val found = winningSolution[0]
+            ?: throw if (exhaustedBudget.get()) {
                 ZipSolverException.SearchLimitReached()
             } else {
                 ZipSolverException.NoSolution()
             }
-        }
 
-        return found to ZipSolveMetrics(
+        val traces = (0 until activeWorkers).mapNotNull { workerTracesArray[it] }
+        found to ZipSolveMetrics(
             mode = ZipSolveMode.PARALLEL,
             workerCount = activeWorkers,
             elapsedMilliseconds = elapsed,
-            nodesExplored = expansionNodes + exploredNodes.get()
+            nodesExplored = expansionNodes + exploredNodes.get(),
+            workerTraces = traces
         )
+    }
+
+    private fun normalizeWorkerFrames(raw: List<List<GridPoint>>): List<List<GridPoint>> {
+        if (raw.size <= 1) return raw
+        val deduped = ArrayList<List<GridPoint>>(raw.size)
+        for (frame in raw) {
+            if (deduped.isEmpty() || deduped.last() != frame) {
+                deduped.add(frame)
+            }
+        }
+        if (deduped.size <= 48) return deduped
+        val sampled = ArrayList<List<GridPoint>>(48)
+        val lastIdx = deduped.lastIndex
+        for (i in 0 until 47) {
+            val srcIdx = ((i.toDouble() / 47.0) * lastIdx).toInt().coerceIn(0, lastIdx)
+            sampled.add(deduped[srcIdx])
+        }
+        sampled.add(deduped.last())
+        return sampled
     }
 }
 

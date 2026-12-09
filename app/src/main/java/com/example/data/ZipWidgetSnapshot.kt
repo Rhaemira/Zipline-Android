@@ -86,6 +86,7 @@ object ZipWidgetBridge {
     }
 
     private fun notifyWidgets(context: Context) {
+        DailyZipWidgetProvider.refreshAll(context)
         val manager = AppWidgetManager.getInstance(context)
         val component = ComponentName(context, DailyZipWidgetProvider::class.java)
         val ids = manager.getAppWidgetIds(component)

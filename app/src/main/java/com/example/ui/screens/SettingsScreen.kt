@@ -87,6 +87,7 @@ fun SettingsScreen(
     onSetAppearance: (ZipAppearance) -> Unit,
     onSetAccent: (ZipAccent) -> Unit,
     onSetHaptics: (Boolean) -> Unit,
+    onSetLiveActivity: (Boolean) -> Unit,
     onConfigureReminder: (Boolean, Int, Int) -> Boolean,
     onResetStats: () -> Unit,
     onBack: () -> Unit
@@ -96,12 +97,21 @@ fun SettingsScreen(
 
     var showTimePicker by remember { mutableStateOf(false) }
     var showPermissionDialog by remember { mutableStateOf(false) }
+    var pendingLivePermissionEnable by remember { mutableStateOf(false) }
     var showResetDialog by remember { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) {
+        if (pendingLivePermissionEnable) {
+            pendingLivePermissionEnable = false
+            if (granted) {
+                onSetLiveActivity(true)
+            } else {
+                onSetLiveActivity(false)
+                showPermissionDialog = true
+            }
+        } else if (granted) {
             onConfigureReminder(true, settings.reminderHour, settings.reminderMinute)
         } else {
             onConfigureReminder(false, settings.reminderHour, settings.reminderMinute)
@@ -257,8 +267,49 @@ fun SettingsScreen(
                 }
 
                 item {
-                    SettingsSection(title = "DAILY RHYTHM") {
+                    SettingsSection(title = "DAILY RHYTHM & LIVE ACTIVITY") {
                         Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = accent
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Live Puzzle Activity",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    Text(
+                                        text = "Show live timer, cell progress, and pause control on status bar & lock screen.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = settings.liveActivityEnabled && ZipReminderScheduler.hasNotificationPermission(context),
+                                    onCheckedChange = { enable ->
+                                        if (!enable) {
+                                            onSetLiveActivity(false)
+                                        } else if (ZipReminderScheduler.hasNotificationPermission(context)) {
+                                            onSetLiveActivity(true)
+                                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                            pendingLivePermissionEnable = true
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            showPermissionDialog = true
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("settings_live_activity_switch")
+                                )
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()

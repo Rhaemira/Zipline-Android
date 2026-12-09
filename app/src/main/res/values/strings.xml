@@ -3,4 +3,6 @@
     <string name="daily_widget_description">Your daily route and streak, one tap away.</string>
     <string name="reminder_channel_name">Daily Challenge Reminders</string>
     <string name="reminder_channel_desc">Optional daily reminder to keep your Zipline streak alive.</string>
+    <string name="live_activity_channel_name">Live Puzzle Activity</string>
+    <string name="live_activity_channel_desc">Live timer and route progress on lock screen and status bar while solving.</string>
 </resources>

@@ -23,9 +23,11 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     minute = settings.reminderMinute
                 )
             }
+            com.example.widget.DailyZipWidgetProvider.refreshAll(context)
             return
         }
 
+        com.example.widget.DailyZipWidgetProvider.refreshAll(context)
         if (!ZipReminderScheduler.hasNotificationPermission(context)) return
         ZipReminderScheduler.ensureChannel(context)
 

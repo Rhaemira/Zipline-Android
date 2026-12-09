@@ -121,12 +121,14 @@ import com.example.model.ZipHintKind
 import com.example.model.ZipSolveMode
 import com.example.model.ZipWorkerPool
 import com.example.ui.components.ZipBoardSurface
+import com.example.ui.components.ZipWorkerColors
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalZipPalette
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.viewmodel.ZipGameUiState
 import com.example.viewmodel.ZipGameViewModel
 import com.example.viewmodel.ZipResult
+import com.example.viewmodel.ZipSessionPhase
 import com.example.viewmodel.ZipSolutionSpeed
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -200,11 +202,15 @@ fun ZiplineHomeScreen(
     ) {
         Scaffold(
             containerColor = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onBackground,
             contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 CenterAlignedTopAppBar(
                     colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                        containerColor = Color.Transparent
+                        containerColor = Color.Transparent,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onBackground,
+                        actionIconContentColor = MaterialTheme.colorScheme.onBackground
                     ),
                     title = {
                         Row(
@@ -229,64 +235,20 @@ fun ZiplineHomeScreen(
                             }
                             Text(
                                 text = "Zipline",
-                                style = MaterialTheme.typography.titleLarge
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
                             )
                         }
                     },
                     navigationIcon = {
-                        Box {
-                            IconButton(
-                                onClick = { showCreateMenu = true },
-                                modifier = Modifier.testTag("create_board_menu_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "Create a board"
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showCreateMenu,
-                                onDismissRequest = { showCreateMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Enter a board") },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.GridOn, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showCreateMenu = false
-                                        onOpenManualEditor()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Scan a puzzle screenshot") },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.CenterFocusWeak, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showCreateMenu = false
-                                        onOpenPhotoImport()
-                                    }
-                                )
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text("Open LinkedIn Daily Zip") },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.OpenInNew,
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        showCreateMenu = false
-                                        val intent = Intent(
-                                            Intent.ACTION_VIEW,
-                                            Uri.parse("https://www.linkedin.com/games/zip")
-                                        )
-                                        context.startActivity(intent)
-                                    }
-                                )
-                            }
+                        IconButton(
+                            onClick = { showCreateMenu = true },
+                            modifier = Modifier.testTag("create_board_menu_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Create a board"
+                            )
                         }
                     },
                     actions = {
@@ -416,6 +378,8 @@ fun ZiplineHomeScreen(
             ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     tonalElevation = 8.dp
                 ) {
                     Column(
@@ -426,10 +390,76 @@ fun ZiplineHomeScreen(
                         CircularProgressIndicator()
                         Text(
                             text = "Creating your puzzle…",
-                            style = MaterialTheme.typography.titleMedium
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
+            }
+        }
+    }
+
+    if (showCreateMenu) {
+        ModalBottomSheet(
+            onDismissRequest = { showCreateMenu = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Add a board",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Build your own puzzle or import a screenshot to solve.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                CreateBoardOptionRow(
+                    icon = Icons.Rounded.GridOn,
+                    title = "Enter a board",
+                    subtitle = "Place numbers and walls on a custom grid",
+                    accent = accent,
+                    testTag = "create_option_manual",
+                    onClick = {
+                        showCreateMenu = false
+                        onOpenManualEditor()
+                    }
+                )
+                CreateBoardOptionRow(
+                    icon = Icons.Rounded.CenterFocusWeak,
+                    title = "Scan a puzzle screenshot",
+                    subtitle = "Detect checkpoints and walls from photos or camera",
+                    accent = accent,
+                    testTag = "create_option_scan",
+                    onClick = {
+                        showCreateMenu = false
+                        onOpenPhotoImport()
+                    }
+                )
+                CreateBoardOptionRow(
+                    icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    title = "Open LinkedIn Daily Zip",
+                    subtitle = "Launch LinkedIn's daily Zip game in your browser",
+                    accent = accent,
+                    testTag = "create_option_linkedin",
+                    onClick = {
+                        showCreateMenu = false
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://www.linkedin.com/games/zip")
+                        )
+                        context.startActivity(intent)
+                    }
+                )
             }
         }
     }
@@ -548,7 +578,8 @@ private fun StatusHudCard(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.78f else 0.88f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.84f else 0.90f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -567,7 +598,8 @@ private fun StatusHudCard(
                 onClick = onTogglePause,
                 enabled = canTogglePause,
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("timer_pause_button")
             ) {
                 Row(
@@ -583,6 +615,7 @@ private fun StatusHudCard(
                     )
                     Text(
                         text = ZipGameViewModel.formatDuration(uiState.elapsedSeconds),
+                        color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -590,6 +623,14 @@ private fun StatusHudCard(
                             fontFeatureSettings = "tnum"
                         )
                     )
+                    if (uiState.phase == ZipSessionPhase.PLAYING) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
+                        )
+                    }
                 }
             }
 
@@ -603,6 +644,7 @@ private fun StatusHudCard(
                 ) {
                     Text(
                         text = "${uiState.path.size} / ${uiState.puzzle.cellCount}",
+                        color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -655,7 +697,8 @@ private fun DailyChallengeShortcutCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(21.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.78f else 0.90f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.84f else 0.90f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -716,6 +759,7 @@ private fun DailyChallengeShortcutCard(
                         "A fresh route is waiting"
                     },
                     style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -784,7 +828,8 @@ private fun HintOrSolutionBanner(
     val palette = LocalZipPalette.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.90f else 0.96f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.92f else 0.96f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 3.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -908,17 +953,53 @@ private fun HintOrSolutionBanner(
                 } else if (uiState.solveMetrics != null) {
                     val metrics = uiState.solveMetrics
                     val workerWord = if (metrics.workerCount == 1) "worker" else "workers"
-                    Text(
-                        text = "${metrics.mode.rawValue} (${metrics.workerCount} $workerWord) · ${metrics.formattedDuration} · ${metrics.nodesExplored} nodes",
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontSize = 12.sp,
-                            fontFeatureSettings = "tnum"
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${metrics.mode.rawValue} (${metrics.workerCount} $workerWord) · ${metrics.formattedDuration} · ${metrics.nodesExplored} nodes",
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (uiState.activeSolveMode == ZipSolveMode.PARALLEL && metrics.workerTraces.size >= 2) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                metrics.workerTraces.forEach { trace ->
+                                    val wColor = ZipWorkerColors[trace.workerIndex % ZipWorkerColors.size]
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = wColor.copy(alpha = if (trace.isWinner) 0.22f else 0.12f),
+                                        contentColor = wColor
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .clip(CircleShape)
+                                                    .background(wColor)
+                                            )
+                                            Text(
+                                                text = if (trace.isWinner) "W${trace.workerIndex + 1} solved" else "W${trace.workerIndex + 1}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = wColor
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else if (uiState.hint != null) {
@@ -940,6 +1021,7 @@ private fun HintOrSolutionBanner(
                 Text(
                     text = hint.message,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f)
                 )
                 if (hint.rewindLength != null) {
@@ -984,7 +1066,8 @@ private fun ActionDock(
     val palette = LocalZipPalette.current
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.78f else 0.88f),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.84f else 0.90f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
@@ -1009,6 +1092,7 @@ private fun ActionDock(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(
                         alpha = if (uiState.canUndo) 0.85f else 0.38f
                     ),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .weight(1f)
                         .testTag("undo_button")
@@ -1484,6 +1568,7 @@ private fun CompletionStatRow(title: String, value: String) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -1500,8 +1585,65 @@ private fun CompletionStatRow(title: String, value: String) {
                 text = value,
                 fontFamily = JetBrainsMonoFontFamily,
                 fontWeight = FontWeight.SemiBold,
-                style = MaterialTheme.typography.bodyLarge
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
             )
+        }
+    }
+}
+
+@Composable
+private fun CreateBoardOptionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    accent: Color,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }

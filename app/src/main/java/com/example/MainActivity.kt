@@ -160,6 +160,7 @@ class MainActivity : ComponentActivity() {
                             onSetAppearance = viewModel::setAppearance,
                             onSetAccent = viewModel::setAccent,
                             onSetHaptics = viewModel::setHapticsEnabled,
+                            onSetLiveActivity = viewModel::setLiveActivityEnabled,
                             onConfigureReminder = viewModel::configureDailyReminder,
                             onResetStats = { viewModel.statsStore.reset() },
                             onBack = { navController.popBackStack() }
@@ -168,6 +169,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        com.example.widget.DailyZipWidgetProvider.refreshAll(applicationContext)
     }
 
     override fun onNewIntent(intent: Intent) {

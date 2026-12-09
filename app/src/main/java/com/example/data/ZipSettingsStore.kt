@@ -52,6 +52,7 @@ data class ZipSettingsState(
     val accent: ZipAccent = ZipAccent.VIOLET,
     val appearance: ZipAppearance = ZipAppearance.SYSTEM,
     val hapticsEnabled: Boolean = true,
+    val liveActivityEnabled: Boolean = true,
     val dailyReminderEnabled: Boolean = false,
     val reminderHour: Int = 19,
     val reminderMinute: Int = 0
@@ -68,6 +69,7 @@ class ZipSettingsStore(context: Context) {
             accent = ZipAccent.fromRawValue(prefs.getString(KEY_ACCENT, null)),
             appearance = ZipAppearance.fromRawValue(prefs.getString(KEY_APPEARANCE, null)),
             hapticsEnabled = prefs.getBoolean(KEY_HAPTICS, true),
+            liveActivityEnabled = prefs.getBoolean(KEY_LIVE_ACTIVITY, true),
             dailyReminderEnabled = prefs.getBoolean(KEY_REMINDER_ENABLED, false),
             reminderHour = prefs.getInt(KEY_REMINDER_HOUR, 19),
             reminderMinute = prefs.getInt(KEY_REMINDER_MINUTE, 0)
@@ -89,6 +91,11 @@ class ZipSettingsStore(context: Context) {
         _state.value = _state.value.copy(hapticsEnabled = enabled)
     }
 
+    fun setLiveActivityEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_LIVE_ACTIVITY, enabled).apply()
+        _state.value = _state.value.copy(liveActivityEnabled = enabled)
+    }
+
     fun setDailyReminder(enabled: Boolean, hour: Int = _state.value.reminderHour, minute: Int = _state.value.reminderMinute) {
         prefs.edit()
             .putBoolean(KEY_REMINDER_ENABLED, enabled)
@@ -106,6 +113,7 @@ class ZipSettingsStore(context: Context) {
         private const val KEY_ACCENT = "zip.settings.accent"
         private const val KEY_APPEARANCE = "zip.settings.appearance"
         private const val KEY_HAPTICS = "zip.settings.haptics"
+        private const val KEY_LIVE_ACTIVITY = "zip.settings.liveActivityEnabled"
         private const val KEY_REMINDER_ENABLED = "zip.settings.dailyReminderEnabled"
         private const val KEY_REMINDER_HOUR = "zip.settings.dailyReminderHour"
         private const val KEY_REMINDER_MINUTE = "zip.settings.dailyReminderMinute"

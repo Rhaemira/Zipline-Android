@@ -21,17 +21,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.example.model.GridPoint
 import com.example.model.ZipWall
+import com.example.model.ZipWorkerTrace
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.ZipPalette
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+val ZipWorkerColors = listOf(
+    Color(0xFF06B6D4), // W1 Cyan
+    Color(0xFFF59E0B), // W2 Amber
+    Color(0xFFEC4899), // W3 Rose
+    Color(0xFF10B981)  // W4 Emerald
+)
+
 private data class MarkerTextKey(
     val number: Int,
     val stateKind: Int, // 0 = idle, 1 = next, 2 = done
+    val fontSizeTenthsSp: Int
+)
+
+private data class WorkerBadgeKey(
+    val workerNum: Int,
     val fontSizeTenthsSp: Int
 )
 
@@ -50,6 +64,9 @@ fun ZipBoardCanvas(
     hintTarget: GridPoint? = null,
     hintTargetIsWarning: Boolean = false,
     showsEdgeHandles: Boolean = false,
+    workerTraces: List<ZipWorkerTrace> = emptyList(),
+    workerRaceProgressProvider: () -> Float = { 1f },
+    workerRevealBlendProvider: () -> Float = { 1f },
     animationTimeProvider: () -> Double = { 0.0 },
     routeProgressProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier
@@ -58,6 +75,9 @@ fun ZipBoardCanvas(
     val density = LocalDensity.current
     val textLayoutCache = remember(checkpoints, boardSize, palette, density.density, density.fontScale) {
         HashMap<MarkerTextKey, TextLayoutResult>(checkpoints.size * 3)
+    }
+    val workerBadgeCache = remember(boardSize, density.density, density.fontScale) {
+        HashMap<WorkerBadgeKey, TextLayoutResult>(8)
     }
 
     Canvas(modifier = modifier) {
@@ -70,14 +90,33 @@ fun ZipBoardCanvas(
         val wholeCount = floor(clampedProgress).toInt().coerceIn(0, route.size)
         val frac = (clampedProgress - wholeCount.toFloat()).coerceIn(0f, 1f)
 
-        val visitedCount = if (route.isEmpty()) {
-            0
-        } else {
-            (clampedProgress + 0.55f).toInt().coerceIn(0, route.size)
+        val isMultiWorkerActive = workerTraces.size >= 2
+        val raceProgress = if (isMultiWorkerActive) workerRaceProgressProvider().coerceIn(0f, 1f) else 1f
+        val revealBlend = if (isMultiWorkerActive) workerRevealBlendProvider().coerceIn(0f, 1f) else 1f
+
+        val visitedCount = when {
+            isMultiWorkerActive && revealBlend < 0.05f -> 0
+            route.isEmpty() -> 0
+            else -> (clampedProgress + 0.55f).toInt().coerceIn(0, route.size)
         }
         val visited = HashSet<GridPoint>(visitedCount * 2 + 1)
         for (i in 0 until visitedCount) {
             visited.add(route[i])
+        }
+
+        // Also highlight cells currently visited by active maze-walking workers
+        val workerHeads = HashMap<GridPoint, Color>(workerTraces.size)
+        if (isMultiWorkerActive && revealBlend < 1f) {
+            for (trace in workerTraces) {
+                val frames = trace.frames
+                if (frames.isEmpty()) continue
+                val cursor = raceProgress * (frames.size - 1)
+                val idx = floor(cursor).toInt().coerceIn(0, frames.lastIndex)
+                val activePath = frames[idx]
+                activePath.lastOrNull()?.let { headCell ->
+                    workerHeads[headCell] = ZipWorkerColors[trace.workerIndex % ZipWorkerColors.size]
+                }
+            }
         }
 
         fun center(point: GridPoint): Offset = Offset(
@@ -100,12 +139,22 @@ fun ZipBoardCanvas(
         for (row in 0 until boardSize) {
             for (col in 0 until boardSize) {
                 val pt = GridPoint(row, col)
+                val baseColor = if (visited.contains(pt)) palette.cellVisited else palette.cell
                 drawRoundRect(
-                    color = if (visited.contains(pt)) palette.cellVisited else palette.cell,
+                    color = baseColor,
                     topLeft = Offset(col * cell + inset, row * cell + inset),
                     size = Size(cell - inset * 2f, cell - inset * 2f),
                     cornerRadius = CornerRadius(cellCorner, cellCorner)
                 )
+                val wColor = workerHeads[pt]
+                if (wColor != null && revealBlend < 1f) {
+                    drawRoundRect(
+                        color = wColor.copy(alpha = 0.20f * (1f - revealBlend)),
+                        topLeft = Offset(col * cell + inset, row * cell + inset),
+                        size = Size(cell - inset * 2f, cell - inset * 2f),
+                        cornerRadius = CornerRadius(cellCorner, cellCorner)
+                    )
+                }
             }
         }
 
@@ -167,12 +216,118 @@ fun ZipBoardCanvas(
             )
         }
 
-        // Compute current visual route points & tip position
+        // Multi-worker maze-explorer paths during Parallel Solving Stage 1 + blend
+        data class ActiveExplorer(
+            val workerNum: Int,
+            val color: Color,
+            val head: Offset,
+            val dirX: Float,
+            val dirY: Float,
+            val alpha: Float
+        )
+        val explorersToDraw = ArrayList<ActiveExplorer>(workerTraces.size)
+
+        if (isMultiWorkerActive && revealBlend < 0.99f) {
+            val totalWorkers = workerTraces.size
+            for (trace in workerTraces) {
+                val frames = trace.frames
+                if (frames.isEmpty()) continue
+                val wColor = ZipWorkerColors[trace.workerIndex % ZipWorkerColors.size]
+                val wAlpha = if (trace.isWinner) 1f else (1f - revealBlend)
+                if (wAlpha <= 0.02f) continue
+
+                val cursor = raceProgress * (frames.size - 1)
+                val idx = floor(cursor).toInt().coerceIn(0, frames.lastIndex)
+                val nextIdx = min(idx + 1, frames.lastIndex)
+                val frameFrac = (cursor - idx).coerceIn(0f, 1f)
+
+                val frameA = frames[idx]
+                val frameB = frames[nextIdx]
+                if (frameA.isEmpty()) continue
+
+                // Slight lane offset so workers don't hide each other along shared trunk cells
+                val laneShift = (trace.workerIndex - (totalWorkers - 1) * 0.5f) * cell * 0.07f
+                fun shiftedCenter(pt: GridPoint): Offset {
+                    val c = center(pt)
+                    return Offset(c.x + laneShift, c.y + laneShift * 0.6f)
+                }
+
+                val headA = shiftedCenter(frameA.last())
+                val nextTargetCell = frameB.lastOrNull() ?: frameA.last()
+                val headB = shiftedCenter(nextTargetCell)
+                val interpHead = Offset(
+                    x = headA.x + (headB.x - headA.x) * frameFrac,
+                    y = headA.y + (headB.y - headA.y) * frameFrac
+                )
+
+                val trailPath = Path().apply {
+                    val first = shiftedCenter(frameA[0])
+                    moveTo(first.x, first.y)
+                    for (i in 1 until frameA.size) {
+                        val pt = shiftedCenter(frameA[i])
+                        lineTo(pt.x, pt.y)
+                    }
+                    if (frameB.size > frameA.size && frameFrac > 0.01f) {
+                        lineTo(interpHead.x, interpHead.y)
+                    }
+                }
+
+                drawPath(
+                    path = trailPath,
+                    color = wColor.copy(alpha = 0.24f * wAlpha),
+                    style = Stroke(
+                        width = cell * 0.24f,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+                drawPath(
+                    path = trailPath,
+                    color = wColor.copy(alpha = 0.92f * wAlpha),
+                    style = Stroke(
+                        width = cell * 0.115f,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round
+                    )
+                )
+
+                var dx = 0f
+                var dy = 1f
+                if (headB != headA) {
+                    val dist = hypot(headB.x - headA.x, headB.y - headA.y)
+                    if (dist > 0.001f) {
+                        dx = (headB.x - headA.x) / dist
+                        dy = (headB.y - headA.y) / dist
+                    }
+                } else if (frameA.size >= 2) {
+                    val prev = shiftedCenter(frameA[frameA.size - 2])
+                    val dist = hypot(headA.x - prev.x, headA.y - prev.y)
+                    if (dist > 0.001f) {
+                        dx = (headA.x - prev.x) / dist
+                        dy = (headA.y - prev.y) / dist
+                    }
+                }
+
+                explorersToDraw.add(
+                    ActiveExplorer(
+                        workerNum = trace.workerIndex + 1,
+                        color = wColor,
+                        head = interpHead,
+                        dirX = dx,
+                        dirY = dy,
+                        alpha = wAlpha
+                    )
+                )
+            }
+        }
+
+        // Compute current visual route points & tip position for final / single-path route
+        val routeAlpha = if (isMultiWorkerActive) revealBlend else 1f
         var tipOffset: Offset? = null
         var tipDirX = 0f
         var tipDirY = 0.4f
 
-        if (wholeCount >= 1) {
+        if (routeAlpha > 0.01f && wholeCount >= 1) {
             val lastWhole = center(route[wholeCount - 1])
             if (wholeCount < route.size && frac > 0.001f) {
                 val nextTarget = center(route[wholeCount])
@@ -192,14 +347,14 @@ fun ZipBoardCanvas(
         }
 
         // Route
-        if (wholeCount > 1 || (wholeCount == 1 && wholeCount < route.size && frac > 0.001f)) {
+        if (routeAlpha > 0.01f && (wholeCount > 1 || (wholeCount == 1 && wholeCount < route.size && frac > 0.001f))) {
             if (rainbow) {
                 val rainbowWidth = max(5f * density.density, cell * 0.20f)
                 val totalDenom = max(1f, route.size.toFloat())
                 for (i in 0 until wholeCount - 1) {
                     val hue = (i.toFloat() / totalDenom) * 0.86f * 360f
                     drawLine(
-                        color = Color.hsv(hue = hue, saturation = 0.72f, value = 1.0f),
+                        color = Color.hsv(hue = hue, saturation = 0.72f, value = 1.0f).copy(alpha = routeAlpha),
                         start = center(route[i]),
                         end = center(route[i + 1]),
                         strokeWidth = rainbowWidth,
@@ -210,7 +365,7 @@ fun ZipBoardCanvas(
                     val i = wholeCount - 1
                     val hue = (i.toFloat() / totalDenom) * 0.86f * 360f
                     drawLine(
-                        color = Color.hsv(hue = hue, saturation = 0.72f, value = 1.0f),
+                        color = Color.hsv(hue = hue, saturation = 0.72f, value = 1.0f).copy(alpha = routeAlpha),
                         start = center(route[i]),
                         end = tipOffset,
                         strokeWidth = rainbowWidth,
@@ -231,7 +386,7 @@ fun ZipBoardCanvas(
                 }
                 drawPath(
                     path = path,
-                    color = palette.accent.copy(alpha = 0.26f),
+                    color = palette.accent.copy(alpha = 0.26f * routeAlpha),
                     style = Stroke(
                         width = cell * 0.38f,
                         cap = StrokeCap.Round,
@@ -240,7 +395,7 @@ fun ZipBoardCanvas(
                 )
                 drawPath(
                     path = path,
-                    color = palette.accent,
+                    color = palette.accent.copy(alpha = routeAlpha),
                     style = Stroke(
                         width = cell * 0.19f,
                         cap = StrokeCap.Round,
@@ -249,7 +404,7 @@ fun ZipBoardCanvas(
                 )
                 drawPath(
                     path = path,
-                    color = Color.White.copy(alpha = 0.35f),
+                    color = Color.White.copy(alpha = 0.35f * routeAlpha),
                     style = Stroke(
                         width = cell * 0.05f,
                         cap = StrokeCap.Round,
@@ -294,6 +449,11 @@ fun ZipBoardCanvas(
         }
 
         // Checkpoint markers
+        val showMarkersDone = if (isMultiWorkerActive) {
+            revealBlend > 0.35f
+        } else {
+            allMarkersFilled
+        }
         for ((number, point) in checkpoints) {
             val pos = center(point)
             val tile = cell * 0.58f
@@ -301,8 +461,8 @@ fun ZipBoardCanvas(
             val corner = tile * 0.32f
             val topLeft = Offset(pos.x - half, pos.y - half)
 
-            val isDone = allMarkersFilled || visited.contains(point)
-            val isNext = !allMarkersFilled && nextCheckpoint == number
+            val isDone = showMarkersDone || visited.contains(point)
+            val isNext = !showMarkersDone && nextCheckpoint == number
 
             if (isNext) {
                 val grow = tile * (0.10f + 0.10f * pulse)
@@ -392,6 +552,76 @@ fun ZipBoardCanvas(
             )
         }
 
+        // Draw 4 maze-walker explorer characters on top of markers so they're unmistakable
+        for (explorer in explorersToDraw) {
+            val headRadius = cell * 0.19f
+            drawCircle(
+                color = explorer.color.copy(alpha = 0.28f * explorer.alpha),
+                radius = headRadius * 1.45f,
+                center = explorer.head
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = explorer.alpha),
+                radius = headRadius,
+                center = explorer.head
+            )
+            drawCircle(
+                color = explorer.color.copy(alpha = explorer.alpha),
+                radius = headRadius,
+                center = explorer.head,
+                style = Stroke(width = max(2.2f * density.density, cell * 0.045f))
+            )
+
+            // Directional eyes looking along walking vector
+            val eyeR = headRadius * 0.16f
+            val sx = -explorer.dirY
+            val sy = explorer.dirX
+            for (sign in listOf(-1f, 1f)) {
+                val eyePos = Offset(
+                    x = explorer.head.x + explorer.dirX * headRadius * 0.28f + sx * headRadius * 0.36f * sign,
+                    y = explorer.head.y + explorer.dirY * headRadius * 0.28f + sy * headRadius * 0.36f * sign
+                )
+                drawCircle(
+                    color = explorer.color.copy(alpha = explorer.alpha),
+                    radius = eyeR,
+                    center = eyePos
+                )
+            }
+
+            // Tiny worker badge dot in top-right corner of avatar
+            val badgeRadius = headRadius * 0.56f
+            val badgeCenter = Offset(
+                x = explorer.head.x + headRadius * 0.72f,
+                y = explorer.head.y - headRadius * 0.72f
+            )
+            drawCircle(
+                color = explorer.color.copy(alpha = explorer.alpha),
+                radius = badgeRadius,
+                center = badgeCenter
+            )
+            val badgeSp = with(density) { (badgeRadius * 1.25f).toSp() }
+            val bKey = WorkerBadgeKey(explorer.workerNum, (badgeSp.value * 10f).roundToInt())
+            val bLayout = workerBadgeCache.getOrPut(bKey) {
+                textMeasurer.measure(
+                    text = explorer.workerNum.toString(),
+                    style = TextStyle(
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = badgeSp,
+                        color = Color.White
+                    )
+                )
+            }
+            drawText(
+                textLayoutResult = bLayout,
+                topLeft = Offset(
+                    x = badgeCenter.x - bLayout.size.width / 2f,
+                    y = badgeCenter.y - bLayout.size.height / 2f
+                ),
+                alpha = explorer.alpha
+            )
+        }
+
         // Hint target ring
         if (hintTarget != null) {
             val pos = center(hintTarget)
@@ -406,7 +636,7 @@ fun ZipBoardCanvas(
             )
         }
 
-        // Directional head character (smoothly follows tip during active play)
+        // Directional head character (smoothly follows tip during active player play)
         val activeHead = if (wholeCount in 1..route.size) route[wholeCount - 1] else null
         val onCheckpoint = activeHead != null && checkpoints.values.contains(activeHead) && frac < 0.15f
         if (showsHead && !rainbow && tipOffset != null && !onCheckpoint) {

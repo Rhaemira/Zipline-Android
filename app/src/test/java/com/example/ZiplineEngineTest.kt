@@ -53,6 +53,10 @@ class ZiplineEngineTest {
                         "Expected >= 2 workers on ${size}x${size} ${difficulty.rawValue}, got $parMetrics",
                         parMetrics.workerCount >= 2
                     )
+                    assertTrue(
+                        "Expected workerTraces on ${size}x${size} ${difficulty.rawValue}",
+                        parMetrics.workerTraces.size == parMetrics.workerCount
+                    )
                 }
             }
         }

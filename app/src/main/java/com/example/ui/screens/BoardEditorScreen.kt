@@ -305,6 +305,7 @@ fun BoardEditorScreen(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = accent.copy(alpha = if (palette.isDark) 0.16f else 0.08f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .fillMaxWidth()
                             .border(1.dp, accent.copy(alpha = 0.24f), RoundedCornerShape(16.dp))
@@ -466,6 +467,7 @@ fun BoardEditorScreen(
                     } else {
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                     },
+                    contentColor = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(

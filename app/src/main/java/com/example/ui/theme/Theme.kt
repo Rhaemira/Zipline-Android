@@ -223,8 +223,14 @@ fun ZiplineTheme(
         MaterialTheme(
             colorScheme = colorScheme,
             typography = ZiplineTypography,
-            shapes = ZiplineShapes,
-            content = content
-        )
+            shapes = ZiplineShapes
+        ) {
+            androidx.compose.material3.Surface(
+                color = colorScheme.background,
+                contentColor = colorScheme.onBackground
+            ) {
+                content()
+            }
+        }
     }
 }

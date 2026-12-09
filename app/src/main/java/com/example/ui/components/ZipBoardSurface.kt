@@ -54,10 +54,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.model.GridPoint
 import com.example.model.MoveResult
 import com.example.model.ZipHintKind
 import com.example.model.ZipPuzzle
+import com.example.model.ZipSolveMode
 import com.example.ui.theme.LocalZipPalette
 import com.example.viewmodel.ZipGameUiState
 import com.example.viewmodel.ZipSolutionSpeed
@@ -77,11 +81,11 @@ fun ZipBoardSurface(
     val palette = LocalZipPalette.current
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val currentUiState by rememberUpdatedState(uiState)
     val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
-    // Track puzzle & path size changes so haptics only fire on actual player moves
     var trackedPuzzle by remember { mutableStateOf<ZipPuzzle?>(null) }
     var prevPathSize by remember { mutableIntStateOf(uiState.path.size) }
     var prevRejectionCount by remember { mutableIntStateOf(uiState.rejectionCount) }
@@ -147,56 +151,106 @@ fun ZipBoardSurface(
         prevComplete = uiState.isComplete
     }
 
-    // 60/120fps draw-phase clock (never recomposes child Composables)
+    // Lifecycle-aware 60fps clock so background navigation screens never spin CPU/GPU frames
     var animTime by remember { mutableDoubleStateOf(0.0) }
     val isClockRunning = !uiState.isComplete && !uiState.isPaused && !uiState.isGenerating
-    LaunchedEffect(isClockRunning) {
+    LaunchedEffect(isClockRunning, lifecycleOwner) {
         if (!isClockRunning) return@LaunchedEffect
-        val startNanos = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now ->
-                animTime = (now - startNanos) / 1_000_000_000.0
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val startNanos = withFrameNanos { it }
+            while (true) {
+                withFrameNanos { now ->
+                    animTime = (now - startNanos) / 1_000_000_000.0
+                }
             }
         }
     }
 
-    // Smooth continuous solution playback progress (also draw-phase only!)
+    // Parallel 4-worker maze race + smooth solution sweep progress (draw-phase only!)
     var solutionDrawProgress by remember { mutableFloatStateOf(0f) }
+    var workerRaceProgress by remember { mutableFloatStateOf(1f) }
+    var workerRevealBlend by remember { mutableFloatStateOf(1f) }
     var lastPlaybackId by remember { mutableIntStateOf(-1) }
     val currentSpeed by rememberUpdatedState(uiState.solutionSpeed)
 
-    LaunchedEffect(uiState.isShowingSolution, uiState.solutionPlaybackId, uiState.revealedRoute.size) {
+    val activeWorkerTraces = if (uiState.activeSolveMode == ZipSolveMode.PARALLEL) {
+        uiState.solveMetrics?.workerTraces.orEmpty()
+    } else {
+        emptyList()
+    }
+
+    LaunchedEffect(
+        uiState.isShowingSolution,
+        uiState.solutionPlaybackId,
+        uiState.revealedRoute.size,
+        activeWorkerTraces.size,
+        lifecycleOwner
+    ) {
         if (!uiState.isShowingSolution) {
             solutionDrawProgress = 0f
+            workerRaceProgress = 1f
+            workerRevealBlend = 1f
             return@LaunchedEffect
         }
         val target = uiState.revealedRoute.size.toFloat()
         if (target <= 0f) {
             solutionDrawProgress = 0f
+            workerRaceProgress = 0f
+            workerRevealBlend = 0f
             return@LaunchedEffect
         }
 
+        val hasParallelRace = activeWorkerTraces.size >= 2
         if (uiState.solutionPlaybackId != lastPlaybackId) {
             lastPlaybackId = uiState.solutionPlaybackId
-            solutionDrawProgress = if (currentSpeed == ZipSolutionSpeed.INSTANT) target else 1f
+            if (currentSpeed == ZipSolutionSpeed.INSTANT) {
+                workerRaceProgress = 1f
+                workerRevealBlend = 1f
+                solutionDrawProgress = target
+            } else if (hasParallelRace) {
+                workerRaceProgress = 0f
+                workerRevealBlend = 0f
+                solutionDrawProgress = target
+            } else {
+                workerRaceProgress = 1f
+                workerRevealBlend = 1f
+                solutionDrawProgress = 1f
+            }
         }
 
         if (currentSpeed == ZipSolutionSpeed.INSTANT) {
+            workerRaceProgress = 1f
+            workerRevealBlend = 1f
             solutionDrawProgress = target
             return@LaunchedEffect
         }
 
-        var lastFrameNanos = withFrameNanos { it }
-        while (solutionDrawProgress < target) {
-            withFrameNanos { now ->
-                val dt = ((now - lastFrameNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
-                lastFrameNanos = now
-                val speed = currentSpeed
-                if (speed == ZipSolutionSpeed.INSTANT) {
-                    solutionDrawProgress = target
-                } else {
-                    solutionDrawProgress = (solutionDrawProgress + dt * speed.cellsPerSecond)
-                        .coerceAtMost(target)
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            var lastFrameNanos = withFrameNanos { it }
+            val maxRaceFrames = activeWorkerTraces.maxOfOrNull { maxOf(2, it.frames.size) } ?: 2
+
+            while (workerRaceProgress < 1f || workerRevealBlend < 1f || solutionDrawProgress < target) {
+                withFrameNanos { now ->
+                    val dt = ((now - lastFrameNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+                    lastFrameNanos = now
+                    val speed = currentSpeed
+                    if (speed == ZipSolutionSpeed.INSTANT) {
+                        workerRaceProgress = 1f
+                        workerRevealBlend = 1f
+                        solutionDrawProgress = target
+                    } else if (hasParallelRace && (workerRaceProgress < 1f || workerRevealBlend < 1f)) {
+                        val framesPerSecond = speed.cellsPerSecond * 1.15f
+                        if (workerRaceProgress < 1f) {
+                            workerRaceProgress = (workerRaceProgress + (dt * framesPerSecond) / maxRaceFrames.toFloat())
+                                .coerceAtMost(1f)
+                        } else {
+                            workerRevealBlend = (workerRevealBlend + dt * 2.4f).coerceAtMost(1f)
+                        }
+                        solutionDrawProgress = target
+                    } else {
+                        solutionDrawProgress = (solutionDrawProgress + dt * speed.cellsPerSecond)
+                            .coerceAtMost(target)
+                    }
                 }
             }
         }
@@ -268,6 +322,9 @@ fun ZipBoardSurface(
             hintCells = uiState.hint?.cells.orEmpty(),
             hintTarget = uiState.hint?.target,
             hintTargetIsWarning = uiState.hint?.kind == ZipHintKind.REWIND,
+            workerTraces = if (uiState.isShowingSolution) activeWorkerTraces else emptyList(),
+            workerRaceProgressProvider = { workerRaceProgress },
+            workerRevealBlendProvider = { workerRevealBlend },
             animationTimeProvider = { animTime },
             routeProgressProvider = {
                 if (currentUiState.isShowingSolution) {
