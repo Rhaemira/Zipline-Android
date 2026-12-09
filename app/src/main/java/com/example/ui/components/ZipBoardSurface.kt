@@ -1,6 +1,10 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -25,6 +29,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -36,6 +43,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -48,12 +56,14 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.example.model.GridPoint
 import com.example.model.MoveResult
+import com.example.model.ZipHintKind
+import com.example.model.ZipPuzzle
 import com.example.ui.theme.LocalZipPalette
 import com.example.viewmodel.ZipGameUiState
+import com.example.viewmodel.ZipSolutionSpeed
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
-import kotlin.math.min
 
 @Composable
 fun ZipBoardSurface(
@@ -71,31 +81,123 @@ fun ZipBoardSurface(
     val currentUiState by rememberUpdatedState(uiState)
     val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
 
-    // Haptics triggers on path change, rejection, and completion
-    LaunchedEffect(uiState.path.size) {
-        if (currentHapticsEnabled && uiState.hasStarted && !uiState.isComplete) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    // Track puzzle & path size changes so haptics only fire on actual player moves
+    var trackedPuzzle by remember { mutableStateOf<ZipPuzzle?>(null) }
+    var prevPathSize by remember { mutableIntStateOf(uiState.path.size) }
+    var prevRejectionCount by remember { mutableIntStateOf(uiState.rejectionCount) }
+    var prevComplete by remember { mutableStateOf(uiState.isComplete) }
+
+    val userRouteAnim = remember { Animatable(uiState.path.size.toFloat()) }
+    val bumpShakeX = remember { Animatable(0f) }
+
+    LaunchedEffect(uiState.puzzle, uiState.path.size) {
+        val puzzleChanged = trackedPuzzle !== uiState.puzzle
+        if (puzzleChanged) {
+            trackedPuzzle = uiState.puzzle
+            prevPathSize = uiState.path.size
+            prevComplete = uiState.isComplete
+            userRouteAnim.snapTo(uiState.path.size.toFloat())
+            return@LaunchedEffect
         }
-    }
-    LaunchedEffect(uiState.rejectionCount) {
-        if (currentHapticsEnabled && uiState.rejectionCount > 0) {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-        }
-    }
-    LaunchedEffect(uiState.isComplete) {
-        if (currentHapticsEnabled && uiState.isComplete) {
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+
+        val newSize = uiState.path.size
+        if (newSize != prevPathSize) {
+            if (currentHapticsEnabled && newSize > 0 && !uiState.isComplete) {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+            if (newSize == prevPathSize + 1) {
+                userRouteAnim.snapTo(prevPathSize.toFloat().coerceAtLeast(1f))
+                userRouteAnim.animateTo(
+                    targetValue = newSize.toFloat(),
+                    animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing)
+                )
+            } else {
+                userRouteAnim.snapTo(newSize.toFloat())
+            }
+            prevPathSize = newSize
         }
     }
 
+    LaunchedEffect(uiState.rejectionCount) {
+        if (uiState.rejectionCount > prevRejectionCount) {
+            if (currentHapticsEnabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            val amp = with(density) { 5.dp.toPx() }
+            bumpShakeX.snapTo(0f)
+            bumpShakeX.animateTo(
+                targetValue = 0f,
+                animationSpec = keyframes {
+                    durationMillis = 200
+                    -amp at 40
+                    amp * 0.8f at 85
+                    -amp * 0.5f at 130
+                    amp * 0.25f at 165
+                    0f at 200
+                }
+            )
+        }
+        prevRejectionCount = uiState.rejectionCount
+    }
+
+    LaunchedEffect(uiState.isComplete) {
+        if (uiState.isComplete && !prevComplete && currentHapticsEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+        prevComplete = uiState.isComplete
+    }
+
+    // 60/120fps draw-phase clock (never recomposes child Composables)
     var animTime by remember { mutableDoubleStateOf(0.0) }
-    val isAnimating = !uiState.isComplete && !uiState.isPaused && !uiState.isGenerating
-    LaunchedEffect(isAnimating) {
-        if (!isAnimating) return@LaunchedEffect
+    val isClockRunning = !uiState.isComplete && !uiState.isPaused && !uiState.isGenerating
+    LaunchedEffect(isClockRunning) {
+        if (!isClockRunning) return@LaunchedEffect
         val startNanos = withFrameNanos { it }
         while (true) {
             withFrameNanos { now ->
                 animTime = (now - startNanos) / 1_000_000_000.0
+            }
+        }
+    }
+
+    // Smooth continuous solution playback progress (also draw-phase only!)
+    var solutionDrawProgress by remember { mutableFloatStateOf(0f) }
+    var lastPlaybackId by remember { mutableIntStateOf(-1) }
+    val currentSpeed by rememberUpdatedState(uiState.solutionSpeed)
+
+    LaunchedEffect(uiState.isShowingSolution, uiState.solutionPlaybackId, uiState.revealedRoute.size) {
+        if (!uiState.isShowingSolution) {
+            solutionDrawProgress = 0f
+            return@LaunchedEffect
+        }
+        val target = uiState.revealedRoute.size.toFloat()
+        if (target <= 0f) {
+            solutionDrawProgress = 0f
+            return@LaunchedEffect
+        }
+
+        if (uiState.solutionPlaybackId != lastPlaybackId) {
+            lastPlaybackId = uiState.solutionPlaybackId
+            solutionDrawProgress = if (currentSpeed == ZipSolutionSpeed.INSTANT) target else 1f
+        }
+
+        if (currentSpeed == ZipSolutionSpeed.INSTANT) {
+            solutionDrawProgress = target
+            return@LaunchedEffect
+        }
+
+        var lastFrameNanos = withFrameNanos { it }
+        while (solutionDrawProgress < target) {
+            withFrameNanos { now ->
+                val dt = ((now - lastFrameNanos).coerceIn(0L, 100_000_000L)) / 1_000_000_000f
+                lastFrameNanos = now
+                val speed = currentSpeed
+                if (speed == ZipSolutionSpeed.INSTANT) {
+                    solutionDrawProgress = target
+                } else {
+                    solutionDrawProgress = (solutionDrawProgress + dt * speed.cellsPerSecond)
+                        .coerceAtMost(target)
+                }
             }
         }
     }
@@ -106,6 +208,7 @@ fun ZipBoardSurface(
     BoxWithConstraints(
         modifier = modifier
             .aspectRatio(1f)
+            .graphicsLayer { translationX = bumpShakeX.value }
             .shadow(
                 elevation = if (palette.isDark) 12.dp else 8.dp,
                 shape = shape,
@@ -164,8 +267,15 @@ fun ZipBoardSurface(
             allMarkersFilled = uiState.isShowingSolution || uiState.isComplete,
             hintCells = uiState.hint?.cells.orEmpty(),
             hintTarget = uiState.hint?.target,
-            hintTargetIsWarning = uiState.hint?.kind == com.example.model.ZipHintKind.REWIND,
-            animationTimeSeconds = animTime,
+            hintTargetIsWarning = uiState.hint?.kind == ZipHintKind.REWIND,
+            animationTimeProvider = { animTime },
+            routeProgressProvider = {
+                if (currentUiState.isShowingSolution) {
+                    solutionDrawProgress
+                } else {
+                    userRouteAnim.value
+                }
+            },
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (uiState.isPaused) Modifier.blur(14.dp) else Modifier)

@@ -52,12 +52,12 @@ sealed class ZipSolverException(message: String) : Exception(message) {
 
 object ZipWorkerPool {
     val workerCount: Int
-        get() = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        get() = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
 
     suspend fun <T> raceFirstSuccess(
         items: List<List<GridPoint>>,
         maxWorkers: Int = workerCount,
-        operation: (List<GridPoint>) -> T?
+        operation: (branch: List<GridPoint>, isCancelled: () -> Boolean) -> T?
     ): T? {
         if (items.isEmpty()) return null
         val limit = maxWorkers.coerceIn(1, items.size)
@@ -72,9 +72,10 @@ object ZipWorkerPool {
 
             val jobs = List(limit) {
                 launch(Dispatchers.Default) {
+                    val cancelSignal = { !isActive || found.get() }
                     for (branch in queue) {
-                        if (!isActive || found.get()) break
-                        val res = operation(branch)
+                        if (cancelSignal()) break
+                        val res = operation(branch, cancelSignal)
                         if (res != null && found.compareAndSet(false, true)) {
                             resultChannel.trySend(res)
                             break
@@ -89,6 +90,7 @@ object ZipWorkerPool {
             }
 
             val answer = resultChannel.receiveCatching().getOrNull()
+            found.set(true)
             jobs.forEach { it.cancel() }
             watcher.cancel()
             answer
@@ -431,29 +433,7 @@ object ZipSolver {
         val start = System.nanoTime()
         val workers = maxOf(1, workerCount)
 
-        val probeLimit = minOf(maxOf(1, nodeLimit), minOf(2_000, maxOf(256, nodeLimit / 1_000)))
-        val probe = search(
-            size = size,
-            checkpoints = checkpoints,
-            walls = walls,
-            nodeLimit = probeLimit,
-            maxSolutions = 1,
-            isCancelled = { !ctx.isActive }
-        )
-
-        probe.solutions.firstOrNull()?.let { solution ->
-            val elapsed = (System.nanoTime() - start) / 1_000_000.0
-            return solution to ZipSolveMetrics(
-                mode = ZipSolveMode.SEQUENTIAL,
-                workerCount = 1,
-                elapsedMilliseconds = elapsed,
-                nodesExplored = probe.nodes
-            )
-        }
-
-        if (!probe.hitLimit) throw ZipSolverException.NoSolution()
-
-        val targetBranches = maxOf(workers * 6, 18)
+        val targetBranches = maxOf(workers * 2, 8)
         val startPoint = checkpoints[1] ?: throw ZipSolverException.NoSolution()
         val cellCount = size * size
         var frontier = listOf(listOf(startPoint))
@@ -461,7 +441,7 @@ object ZipSolver {
 
         val checkpointByPoint = checkpoints.entries.associate { (k, v) -> v to k }
 
-        for (depth in 0 until minOf(8, cellCount - 1)) {
+        for (depth in 0 until (cellCount - 1)) {
             if (frontier.size >= targetBranches || frontier.isEmpty()) break
             val nextFrontier = ArrayList<List<GridPoint>>()
 
@@ -487,13 +467,16 @@ object ZipSolver {
                         walls = walls,
                         prefix = candidate,
                         nodeLimit = 1,
-                        maxSolutions = 1
+                        maxSolutions = 1,
+                        isCancelled = { !ctx.isActive }
                     )
                     viability.solutions.firstOrNull()?.let { solution ->
                         val elapsed = (System.nanoTime() - start) / 1_000_000.0
+                        val branches = maxOf(frontier.size, nextFrontier.size + 1)
+                        val parallelUsed = workers >= 2 && branches >= 2
                         return solution to ZipSolveMetrics(
-                            mode = ZipSolveMode.PARALLEL,
-                            workerCount = workers,
+                            mode = if (parallelUsed) ZipSolveMode.PARALLEL else ZipSolveMode.SEQUENTIAL,
+                            workerCount = if (parallelUsed) minOf(workers, branches) else 1,
                             elapsedMilliseconds = elapsed,
                             nodesExplored = expansionNodes + viability.nodes
                         )
@@ -503,12 +486,16 @@ object ZipSolver {
                     }
                 }
             }
+            if (nextFrontier.isEmpty()) break
+            if (frontier.size >= 2 && nextFrontier.size < frontier.size && nextFrontier.size < 2) {
+                break
+            }
             frontier = nextFrontier
         }
 
         if (frontier.isEmpty()) throw ZipSolverException.NoSolution()
 
-        if (frontier.size < 2) {
+        if (frontier.size < 2 || workers < 2) {
             val (solution, metrics) = solveSequential(
                 size = size,
                 checkpoints = checkpoints,
@@ -521,15 +508,16 @@ object ZipSolver {
                 mode = ZipSolveMode.SEQUENTIAL,
                 workerCount = 1,
                 elapsedMilliseconds = elapsed,
-                nodesExplored = probe.nodes + expansionNodes + metrics.nodesExplored
+                nodesExplored = expansionNodes + metrics.nodesExplored
             )
         }
 
-        val perBranchLimit = maxOf(25_000, nodeLimit / maxOf(1, frontier.size))
+        val activeWorkers = minOf(workers, frontier.size)
+        val perBranchLimit = maxOf(100_000, nodeLimit / maxOf(1, frontier.size))
         val exploredNodes = AtomicInteger(0)
         val exhaustedBudget = AtomicBoolean(false)
 
-        val found = ZipWorkerPool.raceFirstSuccess(frontier, maxWorkers = workers) { branch ->
+        val found = ZipWorkerPool.raceFirstSuccess(frontier, maxWorkers = activeWorkers) { branch, isWorkerCancelled ->
             val result = search(
                 size = size,
                 checkpoints = checkpoints,
@@ -537,10 +525,12 @@ object ZipSolver {
                 prefix = branch,
                 nodeLimit = perBranchLimit,
                 maxSolutions = 1,
-                isCancelled = { !ctx.isActive }
+                isCancelled = { !ctx.isActive || isWorkerCancelled() }
             )
             exploredNodes.addAndGet(result.nodes)
-            if (result.hitLimit) exhaustedBudget.set(true)
+            if (result.hitLimit && !isWorkerCancelled()) {
+                exhaustedBudget.set(true)
+            }
             result.solutions.firstOrNull()
         }
 
@@ -555,9 +545,9 @@ object ZipSolver {
 
         return found to ZipSolveMetrics(
             mode = ZipSolveMode.PARALLEL,
-            workerCount = workers,
+            workerCount = activeWorkers,
             elapsedMilliseconds = elapsed,
-            nodesExplored = probe.nodes + expansionNodes + exploredNodes.get()
+            nodesExplored = expansionNodes + exploredNodes.get()
         )
     }
 }

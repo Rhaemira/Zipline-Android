@@ -37,10 +37,23 @@ class ZiplineEngineTest {
                 val maxCheckpoint = puzzle.checkpoints.keys.max()
                 assertEquals(puzzle.checkpoints[maxCheckpoint], puzzle.solution.last())
 
-                val (seqPath, _) = ZipSolver.solveSequential(size, puzzle.checkpoints, puzzle.walls)
-                val (parPath, _) = ZipSolver.solveParallel(size, puzzle.checkpoints, puzzle.walls)
+                val (seqPath, seqMetrics) = ZipSolver.solveSequential(size, puzzle.checkpoints, puzzle.walls)
+                val (parPath, parMetrics) = ZipSolver.solveParallel(size, puzzle.checkpoints, puzzle.walls)
                 assertEquals(puzzle.cellCount, seqPath.size)
                 assertEquals(puzzle.cellCount, parPath.size)
+                assertEquals(com.example.model.ZipSolveMode.SEQUENTIAL, seqMetrics.mode)
+                assertEquals(1, seqMetrics.workerCount)
+                if (size >= 6) {
+                    assertEquals(
+                        "Expected PARALLEL on ${size}x${size} ${difficulty.rawValue}, got $parMetrics",
+                        com.example.model.ZipSolveMode.PARALLEL,
+                        parMetrics.mode
+                    )
+                    assertTrue(
+                        "Expected >= 2 workers on ${size}x${size} ${difficulty.rawValue}, got $parMetrics",
+                        parMetrics.workerCount >= 2
+                    )
+                }
             }
         }
     }

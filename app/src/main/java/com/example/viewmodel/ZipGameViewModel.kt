@@ -59,6 +59,9 @@ enum class ZipSolutionSpeed(
     TURBO("4×", 14L),
     INSTANT("Instant", 0L);
 
+    val cellsPerSecond: Float
+        get() = if (stepMillis <= 0L) 0f else 1000f / stepMillis.toFloat()
+
     fun next(): ZipSolutionSpeed {
         val all = entries
         return all[(ordinal + 1) % all.size]
@@ -88,7 +91,9 @@ data class ZipGameUiState(
     val hintsUsed: Int = 0,
     val rejectionCount: Int = 0,
     val usedSolution: Boolean = false,
+    val activeSolveMode: ZipSolveMode = ZipSolveMode.PARALLEL,
     val solutionSpeed: ZipSolutionSpeed = ZipSolutionSpeed.NORMAL,
+    val solutionPlaybackId: Int = 0,
     val isSolvingSolution: Boolean = false,
     val solveMetrics: ZipSolveMetrics? = null,
     val revealedRoute: List<GridPoint> = emptyList(),
@@ -316,6 +321,7 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
 
         _uiState.value = _uiState.value.copy(
             usedSolution = true,
+            activeSolveMode = mode,
             phase = ZipSessionPhase.PEEKING_SOLUTION,
             isSolvingSolution = true,
             revealedRoute = emptyList(),
@@ -346,33 +352,30 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
 
                 _uiState.value = _uiState.value.copy(
                     isSolvingSolution = false,
-                    solveMetrics = metrics
+                    solveMetrics = metrics,
+                    revealedRoute = solution,
+                    solutionPlaybackId = _uiState.value.solutionPlaybackId + 1
                 )
-
-                if (_uiState.value.solutionSpeed == ZipSolutionSpeed.INSTANT) {
-                    _uiState.value = _uiState.value.copy(revealedRoute = solution)
-                    return@launch
-                }
-
-                for (count in 1..solution.size) {
-                    if (!isActive || _uiState.value.phase != ZipSessionPhase.PEEKING_SOLUTION) return@launch
-                    _uiState.value = _uiState.value.copy(revealedRoute = solution.subList(0, count))
-                    val delayMs = _uiState.value.solutionSpeed.stepMillis
-                    if (delayMs == 0L) {
-                        _uiState.value = _uiState.value.copy(revealedRoute = solution)
-                        break
-                    }
-                    delay(delayMs)
-                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (!isActive) return@launch
                 _uiState.value = _uiState.value.copy(
                     isSolvingSolution = false,
                     revealedRoute = snapshotPuzzle.solution,
+                    solutionPlaybackId = _uiState.value.solutionPlaybackId + 1,
                     errorMessage = e.message ?: "Could not solve puzzle."
                 )
             }
         }
+    }
+
+    fun replaySolution() {
+        val st = _uiState.value
+        if (st.phase != ZipSessionPhase.PEEKING_SOLUTION || st.revealedRoute.isEmpty()) return
+        _uiState.value = st.copy(
+            solutionPlaybackId = st.solutionPlaybackId + 1
+        )
     }
 
     fun cycleSolutionSpeed() {

@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -13,6 +14,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -21,9 +23,17 @@ import com.example.model.GridPoint
 import com.example.model.ZipWall
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.ZipPalette
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private data class MarkerTextKey(
+    val number: Int,
+    val stateKind: Int, // 0 = idle, 1 = next, 2 = done
+    val fontSizeTenthsSp: Int
+)
 
 @Composable
 fun ZipBoardCanvas(
@@ -36,20 +46,39 @@ fun ZipBoardCanvas(
     rainbow: Boolean = false,
     showsHead: Boolean = false,
     allMarkersFilled: Boolean = false,
-    showsEdgeHandles: Boolean = false,
     hintCells: List<GridPoint> = emptyList(),
     hintTarget: GridPoint? = null,
     hintTargetIsWarning: Boolean = false,
-    animationTimeSeconds: Double = 0.0,
+    showsEdgeHandles: Boolean = false,
+    animationTimeProvider: () -> Double = { 0.0 },
+    routeProgressProvider: (() -> Float)? = null,
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
     val density = LocalDensity.current
+    val textLayoutCache = remember(checkpoints, boardSize, palette, density.density, density.fontScale) {
+        HashMap<MarkerTextKey, TextLayoutResult>(checkpoints.size * 3)
+    }
 
     Canvas(modifier = modifier) {
         val side = min(size.width, size.height)
+        if (side <= 0f) return@Canvas
         val cell = side / boardSize.toFloat()
-        val visited = route.toHashSet()
+
+        val rawProgress = routeProgressProvider?.invoke() ?: route.size.toFloat()
+        val clampedProgress = rawProgress.coerceIn(0f, route.size.toFloat())
+        val wholeCount = floor(clampedProgress).toInt().coerceIn(0, route.size)
+        val frac = (clampedProgress - wholeCount.toFloat()).coerceIn(0f, 1f)
+
+        val visitedCount = if (route.isEmpty()) {
+            0
+        } else {
+            (clampedProgress + 0.55f).toInt().coerceIn(0, route.size)
+        }
+        val visited = HashSet<GridPoint>(visitedCount * 2 + 1)
+        for (i in 0 until visitedCount) {
+            visited.add(route[i])
+        }
 
         fun center(point: GridPoint): Offset = Offset(
             x = (point.column + 0.5f) * cell,
@@ -138,12 +167,37 @@ fun ZipBoardCanvas(
             )
         }
 
+        // Compute current visual route points & tip position
+        var tipOffset: Offset? = null
+        var tipDirX = 0f
+        var tipDirY = 0.4f
+
+        if (wholeCount >= 1) {
+            val lastWhole = center(route[wholeCount - 1])
+            if (wholeCount < route.size && frac > 0.001f) {
+                val nextTarget = center(route[wholeCount])
+                tipOffset = Offset(
+                    x = lastWhole.x + (nextTarget.x - lastWhole.x) * frac,
+                    y = lastWhole.y + (nextTarget.y - lastWhole.y) * frac
+                )
+                tipDirX = (route[wholeCount].column - route[wholeCount - 1].column).toFloat()
+                tipDirY = (route[wholeCount].row - route[wholeCount - 1].row).toFloat()
+            } else {
+                tipOffset = lastWhole
+                if (wholeCount >= 2) {
+                    tipDirX = (route[wholeCount - 1].column - route[wholeCount - 2].column).toFloat()
+                    tipDirY = (route[wholeCount - 1].row - route[wholeCount - 2].row).toFloat()
+                }
+            }
+        }
+
         // Route
-        if (route.size > 1) {
+        if (wholeCount > 1 || (wholeCount == 1 && wholeCount < route.size && frac > 0.001f)) {
             if (rainbow) {
                 val rainbowWidth = max(5f * density.density, cell * 0.20f)
-                for (i in 0 until route.size - 1) {
-                    val hue = (i.toFloat() / route.size.toFloat()) * 0.86f * 360f
+                val totalDenom = max(1f, route.size.toFloat())
+                for (i in 0 until wholeCount - 1) {
+                    val hue = (i.toFloat() / totalDenom) * 0.86f * 360f
                     drawLine(
                         color = Color.hsv(hue = hue, saturation = 0.72f, value = 1.0f),
                         start = center(route[i]),
@@ -152,18 +206,32 @@ fun ZipBoardCanvas(
                         cap = StrokeCap.Round
                     )
                 }
+                if (wholeCount < route.size && frac > 0.001f && tipOffset != null) {
+                    val i = wholeCount - 1
+                    val hue = (i.toFloat() / totalDenom) * 0.86f * 360f
+                    drawLine(
+                        color = Color.hsv(hue = hue, saturation = 0.72f, value = 1.0f),
+                        start = center(route[i]),
+                        end = tipOffset,
+                        strokeWidth = rainbowWidth,
+                        cap = StrokeCap.Round
+                    )
+                }
             } else {
                 val path = Path().apply {
                     val first = center(route[0])
                     moveTo(first.x, first.y)
-                    for (i in 1 until route.size) {
+                    for (i in 1 until wholeCount) {
                         val pt = center(route[i])
                         lineTo(pt.x, pt.y)
+                    }
+                    if (wholeCount < route.size && frac > 0.001f && tipOffset != null) {
+                        lineTo(tipOffset.x, tipOffset.y)
                     }
                 }
                 drawPath(
                     path = path,
-                    color = palette.accent.copy(alpha = 0.28f),
+                    color = palette.accent.copy(alpha = 0.26f),
                     style = Stroke(
                         width = cell * 0.38f,
                         cap = StrokeCap.Round,
@@ -191,6 +259,7 @@ fun ZipBoardCanvas(
             }
         }
 
+        val animationTimeSeconds = animationTimeProvider()
         val pulse = ((sin(animationTimeSeconds * 3.2) + 1.0) / 2.0).toFloat()
 
         // Hint ghost route
@@ -287,21 +356,33 @@ fun ZipBoardCanvas(
                 }
             }
 
-            val textColor = when {
-                isDone -> Color.White
-                isNext -> palette.accent
+            val stateKind = when {
+                isDone -> 2
+                isNext -> 1
+                else -> 0
+            }
+            val textColor = when (stateKind) {
+                2 -> Color.White
+                1 -> palette.accent
                 else -> palette.markerIdleText
             }
             val fontSizeSp = with(density) { (cell * if (number > 9) 0.25f else 0.30f).toSp() }
-            val textLayout = textMeasurer.measure(
-                text = number.toString(),
-                style = TextStyle(
-                    fontFamily = SpaceGroteskFontFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = fontSizeSp,
-                    color = textColor
-                )
+            val cacheKey = MarkerTextKey(
+                number = number,
+                stateKind = stateKind,
+                fontSizeTenthsSp = (fontSizeSp.value * 10f).roundToInt()
             )
+            val textLayout = textLayoutCache.getOrPut(cacheKey) {
+                textMeasurer.measure(
+                    text = number.toString(),
+                    style = TextStyle(
+                        fontFamily = SpaceGroteskFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = fontSizeSp,
+                        color = textColor
+                    )
+                )
+            }
             drawText(
                 textLayoutResult = textLayout,
                 topLeft = Offset(
@@ -325,34 +406,27 @@ fun ZipBoardCanvas(
             )
         }
 
-        // Directional head character
-        val head = route.lastOrNull()
-        if (showsHead && !rainbow && head != null && !checkpoints.values.contains(head)) {
-            val pos = center(head)
+        // Directional head character (smoothly follows tip during active play)
+        val activeHead = if (wholeCount in 1..route.size) route[wholeCount - 1] else null
+        val onCheckpoint = activeHead != null && checkpoints.values.contains(activeHead) && frac < 0.15f
+        if (showsHead && !rainbow && tipOffset != null && !onCheckpoint) {
             val radius = cell * 0.22f
-            drawCircle(color = Color.White, radius = radius, center = pos)
+            drawCircle(color = Color.White, radius = radius, center = tipOffset)
             drawCircle(
                 color = palette.accent,
                 radius = radius,
-                center = pos,
+                center = tipOffset,
                 style = Stroke(width = max(2f * density.density, cell * 0.04f))
             )
 
-            var fx = 0f
-            var fy = 0.4f
-            if (route.size > 1) {
-                val prev = route[route.size - 2]
-                fx = (head.column - prev.column).toFloat()
-                fy = (head.row - prev.row).toFloat()
-            }
-            val sx = -fy
-            val sy = fx
             val eyeRadius = radius * 0.17f
+            val sx = -tipDirY
+            val sy = tipDirX
 
             for (sign in listOf(-1f, 1f)) {
                 val eyeCenter = Offset(
-                    x = pos.x + fx * radius * 0.30f + sx * radius * 0.40f * sign,
-                    y = pos.y + fy * radius * 0.30f + sy * radius * 0.40f * sign
+                    x = tipOffset.x + tipDirX * radius * 0.30f + sx * radius * 0.40f * sign,
+                    y = tipOffset.y + tipDirY * radius * 0.30f + sy * radius * 0.40f * sign
                 )
                 drawOval(
                     color = palette.eye,

@@ -3,7 +3,10 @@ package com.example.ui.screens
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -11,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +47,8 @@ import androidx.compose.material.icons.rounded.CenterFocusWeak
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.rounded.Lightbulb
@@ -50,6 +56,7 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Settings
@@ -138,6 +145,7 @@ fun ZiplineHomeScreen(
     onReset: () -> Unit,
     onToggleSolution: () -> Unit,
     onRevealSolution: (ZipSolveMode) -> Unit,
+    onReplaySolution: () -> Unit,
     onCycleSolutionSpeed: () -> Unit,
     onSetSolutionSpeed: (ZipSolutionSpeed) -> Unit,
     onBoardSizeChange: (Int) -> Unit,
@@ -362,12 +370,16 @@ fun ZiplineHomeScreen(
 
                     AnimatedVisibility(
                         visible = uiState.isShowingSolution || uiState.hint != null,
-                        enter = fadeIn() + slideInVertically { -it / 3 },
-                        exit = fadeOut() + slideOutVertically { -it / 3 }
+                        enter = fadeIn() + slideInVertically(
+                            spring(stiffness = Spring.StiffnessMediumLow)
+                        ) { it / 4 },
+                        exit = fadeOut() + slideOutVertically { it / 4 }
                     ) {
                         HintOrSolutionBanner(
                             uiState = uiState,
                             accent = accent,
+                            onSelectSolveMode = onRevealSolution,
+                            onReplaySolution = onReplaySolution,
                             onCycleSpeed = onCycleSolutionSpeed,
                             onApplyRewind = onApplyHintRewind,
                             onDismissHint = onDismissHint
@@ -571,9 +583,12 @@ private fun StatusHudCard(
                     )
                     Text(
                         text = ZipGameViewModel.formatDuration(uiState.elapsedSeconds),
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 18.sp
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 18.sp,
+                            fontFeatureSettings = "tnum"
+                        )
                     )
                 }
             }
@@ -588,9 +603,12 @@ private fun StatusHudCard(
                 ) {
                     Text(
                         text = "${uiState.path.size} / ${uiState.puzzle.cellCount}",
-                        fontFamily = JetBrainsMonoFontFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            fontFeatureSettings = "tnum"
+                        )
                     )
                     if (!uiState.isComplete && !uiState.isShowingSolution) {
                         Spacer(modifier = Modifier.width(6.dp))
@@ -757,69 +775,149 @@ private fun DailyChallengeShortcutCard(
 private fun HintOrSolutionBanner(
     uiState: ZipGameUiState,
     accent: Color,
+    onSelectSolveMode: (ZipSolveMode) -> Unit,
+    onReplaySolution: () -> Unit,
     onCycleSpeed: () -> Unit,
     onApplyRewind: () -> Unit,
     onDismissHint: () -> Unit
 ) {
+    val palette = LocalZipPalette.current
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (palette.isDark) 0.90f else 0.96f),
         tonalElevation = 3.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                Color.White.copy(alpha = if (palette.isDark) 0.08f else 0.55f),
+                RoundedCornerShape(18.dp)
+            )
+            .animateContentSize(spring(stiffness = Spring.StiffnessMediumLow))
     ) {
         if (uiState.isShowingSolution) {
-            Row(
-                modifier = Modifier.padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (uiState.isSolvingSolution) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Text(
-                        text = "Solving puzzle…",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f)
-                    )
-                } else if (uiState.solveMetrics != null) {
-                    val metrics = uiState.solveMetrics
-                    Icon(
-                        imageVector = if (metrics.mode == ZipSolveMode.PARALLEL) {
-                            Icons.Rounded.Bolt
-                        } else {
-                            Icons.Rounded.Schedule
-                        },
-                        contentDescription = null,
-                        tint = accent
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        val workerWord = if (metrics.workerCount == 1) "worker" else "workers"
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ZipSolveMode.entries.forEach { mode ->
+                            val selected = uiState.activeSolveMode == mode
+                            Surface(
+                                onClick = { onSelectSolveMode(mode) },
+                                enabled = !uiState.isSolvingSolution,
+                                shape = CircleShape,
+                                color = if (selected) accent else Color.Transparent,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("banner_mode_${mode.rawValue.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = if (mode == ZipSolveMode.PARALLEL) {
+                                            Icons.Rounded.Bolt
+                                        } else {
+                                            Icons.Rounded.Schedule
+                                        },
+                                        contentDescription = null,
+                                        tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = mode.rawValue,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = onCycleSpeed,
+                        shape = CircleShape,
+                        color = accent.copy(alpha = 0.16f),
+                        modifier = Modifier.testTag("banner_speed_pill")
+                    ) {
                         Text(
-                            text = "${metrics.mode.rawValue} (${metrics.workerCount} $workerWord) · ${metrics.formattedDuration}",
-                            style = MaterialTheme.typography.labelLarge
+                            text = uiState.solutionSpeed.label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = JetBrainsMonoFontFamily
+                            ),
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = onReplaySolution,
+                        enabled = !uiState.isSolvingSolution && uiState.revealedRoute.isNotEmpty(),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.70f),
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("banner_replay_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Replay,
+                                contentDescription = "Replay solution",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (uiState.isSolvingSolution) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            strokeWidth = 2.dp
                         )
                         Text(
-                            text = "${metrics.nodesExplored} nodes explored",
+                            text = if (uiState.activeSolveMode == ZipSolveMode.PARALLEL) {
+                                "Solving across ${ZipWorkerPool.workerCount} parallel workers…"
+                            } else {
+                                "Solving sequentially…"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-
-                Surface(
-                    onClick = onCycleSpeed,
-                    shape = CircleShape,
-                    color = accent.copy(alpha = 0.16f)
-                ) {
+                } else if (uiState.solveMetrics != null) {
+                    val metrics = uiState.solveMetrics
+                    val workerWord = if (metrics.workerCount == 1) "worker" else "workers"
                     Text(
-                        text = uiState.solutionSpeed.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        text = "${metrics.mode.rawValue} (${metrics.workerCount} $workerWord) · ${metrics.formattedDuration} · ${metrics.nodesExplored} nodes",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontSize = 12.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -854,7 +952,7 @@ private fun HintOrSolutionBanner(
                 }
                 IconButton(
                     onClick = onDismissHint,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(40.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1072,8 +1170,9 @@ private fun ActionDock(
                             expanded = showSolveMenu,
                             onDismissRequest = onDismissSolveMenu
                         ) {
+                            val workerLabel = if (ZipWorkerPool.workerCount == 1) "worker" else "workers"
                             DropdownMenuItem(
-                                text = { Text("Solve in Parallel (${ZipWorkerPool.workerCount} workers)") },
+                                text = { Text("Solve in Parallel (${ZipWorkerPool.workerCount} $workerLabel)") },
                                 leadingIcon = { Icon(Icons.Rounded.Bolt, contentDescription = null) },
                                 onClick = {
                                     onDismissSolveMenu()
@@ -1092,20 +1191,48 @@ private fun ActionDock(
                             DropdownMenuItem(
                                 text = { Text("Playback Speed: ${uiState.solutionSpeed.label}") },
                                 leadingIcon = { Icon(Icons.Rounded.Speed, contentDescription = null) },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = if (showSpeedSubmenu) {
+                                            Icons.Rounded.ExpandLess
+                                        } else {
+                                            Icons.Rounded.ExpandMore
+                                        },
+                                        contentDescription = null
+                                    )
+                                },
                                 onClick = onToggleSpeedSubmenu
                             )
                             if (showSpeedSubmenu) {
-                                ZipSolutionSpeed.entries.forEach { speed ->
-                                    DropdownMenuItem(
-                                        text = { Text("  ${speed.label}") },
-                                        trailingIcon = if (uiState.solutionSpeed == speed) {
-                                            { Icon(Icons.Rounded.Check, contentDescription = "Selected") }
-                                        } else null,
-                                        onClick = {
-                                            onSetSolutionSpeed(speed)
-                                            onDismissSolveMenu()
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    ZipSolutionSpeed.entries.forEach { speed ->
+                                        val selected = uiState.solutionSpeed == speed
+                                        Surface(
+                                            onClick = { onSetSolutionSpeed(speed) },
+                                            shape = CircleShape,
+                                            color = if (selected) {
+                                                palette.accent
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            }
+                                        ) {
+                                            Text(
+                                                text = speed.label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = if (selected) {
+                                                    Color.White
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                },
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
                                         }
-                                    )
+                                    }
                                 }
                             }
                         }
@@ -1277,10 +1404,13 @@ private fun CompletionSheetContent(
             )
             Text(
                 text = ZipGameViewModel.formatDuration(result.timeSeconds),
-                fontFamily = JetBrainsMonoFontFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 38.sp,
-                color = accent
+                style = MaterialTheme.typography.displayLarge.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 38.sp,
+                    color = accent,
+                    fontFeatureSettings = "tnum"
+                )
             )
         }
 

@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
                             onReset = viewModel::reset,
                             onToggleSolution = viewModel::toggleSolution,
                             onRevealSolution = viewModel::revealSolution,
+                            onReplaySolution = viewModel::replaySolution,
                             onCycleSolutionSpeed = viewModel::cycleSolutionSpeed,
                             onSetSolutionSpeed = viewModel::setSolutionSpeed,
                             onBoardSizeChange = viewModel::setBoardSizeOption,
