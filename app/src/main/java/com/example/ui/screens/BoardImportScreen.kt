@@ -62,6 +62,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -132,7 +133,7 @@ fun BoardImportScreen(
     var isProcessing by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -172,16 +173,20 @@ fun BoardImportScreen(
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        val uri = pendingCameraUri
-        if (success && uri != null) {
-            loadFromUri(uri)
+        val uriString = pendingCameraUriString
+        if (success && !uriString.isNullOrBlank()) {
+            loadFromUri(Uri.parse(uriString))
         }
     }
 
     fun launchCameraCapture() {
-        val photoUri = createTempCameraUri(context)
-        pendingCameraUri = photoUri
-        cameraLauncher.launch(photoUri)
+        try {
+            val photoUri = createTempCameraUri(context)
+            pendingCameraUriString = photoUri.toString()
+            cameraLauncher.launch(photoUri)
+        } catch (e: Exception) {
+            errorMessage = e.message ?: "Camera is unavailable on this device."
+        }
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
