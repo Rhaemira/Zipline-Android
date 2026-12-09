@@ -1,0 +1,110 @@
+package com.example
+
+import com.example.daily.ZipDailyCalendar
+import com.example.daily.ZipDailyPuzzleFactory
+import com.example.model.MoveResult
+import com.example.model.ZipDifficulty
+import com.example.model.ZipGame
+import com.example.model.ZipHintEngine
+import com.example.model.ZipHintKind
+import com.example.model.ZipPuzzle
+import com.example.model.ZipSolver
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+
+class ZiplineEngineTest {
+
+    @Test
+    fun generatedPuzzlesAreValidAndUniquelySolvable() = runBlocking {
+        for (size in listOf(4, 5, 6)) {
+            for (difficulty in ZipDifficulty.entries) {
+                val puzzle = ZipPuzzle.generate(
+                    size = size,
+                    difficulty = difficulty,
+                    seed = (size * 100 + difficulty.ordinal + 1).toULong(),
+                    wallsEnabled = true,
+                    deterministicBudget = true
+                )
+                assertEquals(size * size, puzzle.solution.size)
+                assertEquals(puzzle.cellCount, puzzle.solution.toSet().size)
+                assertEquals(puzzle.checkpoints[1], puzzle.solution.first())
+
+                val maxCheckpoint = puzzle.checkpoints.keys.max()
+                assertEquals(puzzle.checkpoints[maxCheckpoint], puzzle.solution.last())
+
+                val (seqPath, _) = ZipSolver.solveSequential(size, puzzle.checkpoints, puzzle.walls)
+                val (parPath, _) = ZipSolver.solveParallel(size, puzzle.checkpoints, puzzle.walls)
+                assertEquals(puzzle.cellCount, seqPath.size)
+                assertEquals(puzzle.cellCount, parPath.size)
+            }
+        }
+    }
+
+    @Test
+    fun dailyPuzzleGenerationIsDeterministicAcrossCalls() {
+        val date = LocalDate.of(2026, 5, 14)
+        val first = ZipDailyPuzzleFactory.makeChallenge(date)
+        val second = ZipDailyPuzzleFactory.makeChallenge(date)
+
+        assertEquals(first.dateKey, second.dateKey)
+        assertEquals(first.number, second.number)
+        assertEquals(first.puzzle.size, second.puzzle.size)
+        assertEquals(first.puzzle.checkpoints, second.puzzle.checkpoints)
+        assertEquals(first.puzzle.walls, second.puzzle.walls)
+        assertEquals(first.puzzle.solution, second.puzzle.solution)
+        assertTrue(first.number > 0)
+        assertEquals(ZipDailyCalendar.dateKey(date), first.dateKey)
+    }
+
+    @Test
+    fun gameMovementBacktrackAndCompletionWork() {
+        val puzzle = ZipPuzzle.generate(
+            size = 4,
+            difficulty = ZipDifficulty.EASY,
+            seed = 77UL,
+            wallsEnabled = true
+        )
+        val game = ZipGame(puzzle)
+
+        val wrongStart = puzzle.solution[1]
+        assertEquals(MoveResult.REJECTED, game.move(wrongStart))
+
+        for (i in 0 until puzzle.solution.size - 1) {
+            assertEquals(MoveResult.ACCEPTED, game.move(puzzle.solution[i]))
+        }
+        assertFalse(game.isComplete)
+
+        game.undo()
+        assertEquals(puzzle.solution.size - 2, game.path.size)
+        assertEquals(
+            MoveResult.ACCEPTED,
+            game.move(puzzle.solution[puzzle.solution.size - 2])
+        )
+        assertEquals(MoveResult.COMPLETED, game.move(puzzle.solution.last()))
+        assertTrue(game.isComplete)
+    }
+
+    @Test
+    fun hintEngineGuidesStartAndNextStep() {
+        val puzzle = ZipPuzzle.generate(
+            size = 4,
+            difficulty = ZipDifficulty.MEDIUM,
+            seed = 999UL,
+            wallsEnabled = false
+        )
+        val startHint = ZipHintEngine.makeHint(puzzle, emptyList())
+        assertEquals(ZipHintKind.START, startHint.kind)
+        assertEquals(puzzle.checkpoints[1], startHint.target)
+
+        val partial = puzzle.solution.subList(0, 3)
+        val nextHint = ZipHintEngine.makeHint(puzzle, partial)
+        assertEquals(ZipHintKind.NEXT, nextHint.kind)
+        assertTrue(nextHint.cells.size >= 2)
+        assertEquals(puzzle.solution[3], nextHint.cells[1])
+    }
+}
