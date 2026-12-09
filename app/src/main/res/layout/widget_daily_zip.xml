@@ -19,7 +19,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:letterSpacing="0.08"
-            android:text="ZIPLINE DAILY"
+            android:text="@string/widget_kicker_default"
             android:textColor="#A8A4CC"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -28,7 +28,7 @@
             android:id="@+id/widget_status_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="PLAY"
+            android:text="@string/widget_status_play"
             android:textColor="#7D5CFF"
             android:textSize="11sp"
             android:textStyle="bold" />
@@ -39,7 +39,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="Puzzle #1"
+        android:text="@string/widget_puzzle_title_default"
         android:textColor="#FFFFFF"
         android:textSize="22sp"
         android:textStyle="bold" />
@@ -49,7 +49,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:text="6 × 6 · Medium"
+        android:text="@string/widget_puzzle_meta_default"
         android:textColor="#C2C0DD"
         android:textSize="13sp" />
 
@@ -58,7 +58,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:text="0-day streak · Tap to play"
+        android:text="@string/widget_streak_default"
         android:textColor="#FFA630"
         android:textSize="13sp"
         android:textStyle="bold" />

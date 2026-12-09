@@ -5,8 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import com.example.MainActivity
 import com.example.R
 import com.example.data.ZipSettingsStore
@@ -33,7 +33,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
-            data = Uri.parse("zipline://daily")
+            data = "zipline://daily".toUri()
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingTap = PendingIntent.getActivity(
@@ -44,7 +44,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
         )
 
         val notification = NotificationCompat.Builder(context, ZipReminderScheduler.CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_zipline)
             .setContentTitle("Your daily Zip is ready")
             .setContentText("A fresh route is waiting. Keep your streak alive.")
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

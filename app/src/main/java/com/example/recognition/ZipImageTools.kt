@@ -10,8 +10,11 @@ import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
-import android.media.ExifInterface
 import android.net.Uri
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.get
+import androidx.core.graphics.scale
+import androidx.exifinterface.media.ExifInterface
 import com.example.model.ZipQuad
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -124,7 +127,7 @@ object ZipImageTools {
         val matrix = Matrix()
         if (!matrix.setPolyToPoly(src, 0, dst, 0, 4)) return null
 
-        val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val out = createBitmap(side, side)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(bitmap, matrix, paint)
@@ -132,7 +135,7 @@ object ZipImageTools {
     }
 
     fun enhancedForOCR(bitmap: Bitmap): Bitmap {
-        val out = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+        val out = createBitmap(bitmap.width, bitmap.height)
         val canvas = Canvas(out)
         val contrast = 1.75f
         val translate = (-0.5f * contrast + 0.5f + 0.02f) * 255f
@@ -157,7 +160,7 @@ object ZipImageTools {
         val scaled = if (bitmap.width == width && bitmap.height == height) {
             bitmap
         } else {
-            Bitmap.createScaledBitmap(bitmap, width, height, true)
+            bitmap.scale(width, height, true)
         }
         val pixels = IntArray(width * height)
         scaled.getPixels(pixels, 0, width, 0, 0, width, height)
@@ -230,7 +233,7 @@ object ZipImageTools {
             }
         }
 
-        val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val outBitmap = createBitmap(outW, outH)
         outBitmap.setPixels(outPixels, 0, outW, 0, 0, outW, outH)
         return ZipIsolatedGlyph(outBitmap, extracted)
     }
@@ -255,11 +258,11 @@ object ZipImageTools {
         val outW = cw + margin * 2
         val outH = ch + margin * 2
 
-        val onePx = Bitmap.createScaledBitmap(crop, 1, 1, true)
-        val avgColor = onePx.getPixel(0, 0)
+        val onePx = crop.scale(1, 1, true)
+        val avgColor = onePx[0, 0]
         onePx.recycle()
 
-        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val out = createBitmap(outW, outH)
         val canvas = Canvas(out)
         canvas.drawColor(avgColor)
         canvas.drawBitmap(

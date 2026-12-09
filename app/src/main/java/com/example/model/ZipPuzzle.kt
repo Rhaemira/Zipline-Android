@@ -22,6 +22,7 @@ data class GridPoint(
         row in 0 until boardSize && column in 0 until boardSize
 }
 
+@ConsistentCopyVisibility
 data class ZipWall private constructor(
     val first: GridPoint,
     val second: GridPoint

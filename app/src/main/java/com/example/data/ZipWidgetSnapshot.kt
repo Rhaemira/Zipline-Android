@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import androidx.core.content.edit
 import com.example.widget.DailyZipWidgetProvider
 import org.json.JSONObject
 
@@ -59,17 +60,17 @@ object ZipWidgetBridge {
 
     fun publish(context: Context, snapshot: ZipWidgetSnapshot) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_SNAPSHOT, snapshot.toJson())
-            .apply()
+            .edit {
+                putString(KEY_SNAPSHOT, snapshot.toJson())
+            }
         notifyWidgets(context)
     }
 
     fun publishAccent(context: Context, accent: ZipAccent) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_ACCENT, accent.rawValue)
-            .apply()
+            .edit {
+                putString(KEY_ACCENT, accent.rawValue)
+            }
         notifyWidgets(context)
     }
 

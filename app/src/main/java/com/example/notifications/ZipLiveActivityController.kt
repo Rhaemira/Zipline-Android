@@ -8,10 +8,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
+import androidx.core.net.toUri
 import com.example.MainActivity
 import com.example.R
 import com.example.data.ZipAccent
@@ -151,7 +151,7 @@ object ZipLiveActivityController {
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
-            data = Uri.parse(if (state.activeDailyDateKey != null) "zipline://daily" else "zipline://play")
+            data = (if (state.activeDailyDateKey != null) "zipline://daily" else "zipline://play").toUri()
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingTap = PendingIntent.getActivity(

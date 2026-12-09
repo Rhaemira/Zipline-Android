@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.daily.ZipDailyCalendar
 import com.example.daily.ZipDailyChallenge
 import com.example.daily.ZipDailyPuzzleFactory
@@ -223,13 +224,13 @@ class ZipDailyChallengeStore(private val context: Context) {
                 }
             }.toString()
         }
-        prefs.edit().putString(KEY_PUZZLE_CACHE, json).apply()
+        prefs.edit { putString(KEY_PUZZLE_CACHE, json) }
     }
 
     private fun persistRecords(records: List<ZipDailyRecord>) {
         val arr = JSONArray()
         for (r in records) arr.put(r.toJson())
-        prefs.edit().putString(KEY_RECORDS, arr.toString()).apply()
+        prefs.edit { putString(KEY_RECORDS, arr.toString()) }
     }
 
     private fun publishWidgetSnapshot() {

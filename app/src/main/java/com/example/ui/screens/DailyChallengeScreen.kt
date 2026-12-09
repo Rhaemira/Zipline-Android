@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -249,7 +249,7 @@ fun DailyChallengeScreen(
                                         context.startActivity(
                                             Intent(
                                                 Intent.ACTION_VIEW,
-                                                Uri.parse("https://www.linkedin.com/games/zip")
+                                                "https://www.linkedin.com/games/zip".toUri()
                                             )
                                         )
                                     }

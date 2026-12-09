@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import androidx.compose.ui.graphics.Color
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -77,31 +78,31 @@ class ZipSettingsStore(context: Context) {
     }
 
     fun setAccent(accent: ZipAccent) {
-        prefs.edit().putString(KEY_ACCENT, accent.rawValue).apply()
+        prefs.edit { putString(KEY_ACCENT, accent.rawValue) }
         _state.value = _state.value.copy(accent = accent)
     }
 
     fun setAppearance(appearance: ZipAppearance) {
-        prefs.edit().putString(KEY_APPEARANCE, appearance.rawValue).apply()
+        prefs.edit { putString(KEY_APPEARANCE, appearance.rawValue) }
         _state.value = _state.value.copy(appearance = appearance)
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_HAPTICS, enabled).apply()
+        prefs.edit { putBoolean(KEY_HAPTICS, enabled) }
         _state.value = _state.value.copy(hapticsEnabled = enabled)
     }
 
     fun setLiveActivityEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_LIVE_ACTIVITY, enabled).apply()
+        prefs.edit { putBoolean(KEY_LIVE_ACTIVITY, enabled) }
         _state.value = _state.value.copy(liveActivityEnabled = enabled)
     }
 
     fun setDailyReminder(enabled: Boolean, hour: Int = _state.value.reminderHour, minute: Int = _state.value.reminderMinute) {
-        prefs.edit()
-            .putBoolean(KEY_REMINDER_ENABLED, enabled)
-            .putInt(KEY_REMINDER_HOUR, hour)
-            .putInt(KEY_REMINDER_MINUTE, minute)
-            .apply()
+        prefs.edit {
+            putBoolean(KEY_REMINDER_ENABLED, enabled)
+            putInt(KEY_REMINDER_HOUR, hour)
+            putInt(KEY_REMINDER_MINUTE, minute)
+        }
         _state.value = _state.value.copy(
             dailyReminderEnabled = enabled,
             reminderHour = hour,

@@ -1,6 +1,11 @@
 <resources>
     <string name="app_name">Zipline</string>
     <string name="daily_widget_description">Your daily route and streak, one tap away.</string>
+    <string name="widget_kicker_default">ZIPLINE DAILY</string>
+    <string name="widget_status_play">PLAY</string>
+    <string name="widget_puzzle_title_default">Puzzle #1</string>
+    <string name="widget_puzzle_meta_default">6 × 6 · Medium</string>
+    <string name="widget_streak_default">0-day streak · Tap to play</string>
     <string name="reminder_channel_name">Daily Challenge Reminders</string>
     <string name="reminder_channel_desc">Optional daily reminder to keep your Zipline streak alive.</string>
     <string name="live_activity_channel_name">Live Puzzle Activity</string>

@@ -7,8 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.widget.RemoteViews
+import androidx.core.net.toUri
 import com.example.MainActivity
 import com.example.R
 import com.example.daily.ZipDailyCalendar
@@ -96,7 +96,7 @@ class DailyZipWidgetProvider : AppWidgetProvider() {
 
             val tapIntent = Intent(context, MainActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
-                data = Uri.parse("zipline://daily")
+                data = "zipline://daily".toUri()
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             val pendingIntent = PendingIntent.getActivity(

@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
@@ -455,7 +455,7 @@ fun ZiplineHomeScreen(
                         showCreateMenu = false
                         val intent = Intent(
                             Intent.ACTION_VIEW,
-                            Uri.parse("https://www.linkedin.com/games/zip")
+                            "https://www.linkedin.com/games/zip".toUri()
                         )
                         context.startActivity(intent)
                     }

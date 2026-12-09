@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.example.model.ZipDifficulty
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -55,7 +56,7 @@ class ZipStatsStore(context: Context) {
         val previous = currentMap[entryKey]
 
         if (!isEligibleForBest) {
-            prefs.edit().putInt(KEY_SOLVED, newSolved).apply()
+            prefs.edit { putInt(KEY_SOLVED, newSolved) }
             _state.value = _state.value.copy(solvedCount = newSolved)
             return ZipStatsOutcome(isNewBest = false, best = previous)
         }
@@ -67,23 +68,23 @@ class ZipStatsStore(context: Context) {
             return ZipStatsOutcome(isNewBest = true, best = timeSeconds)
         }
 
-        prefs.edit().putInt(KEY_SOLVED, newSolved).apply()
+        prefs.edit { putInt(KEY_SOLVED, newSolved) }
         _state.value = _state.value.copy(solvedCount = newSolved)
         return ZipStatsOutcome(isNewBest = false, best = previous)
     }
 
     fun reset() {
-        prefs.edit().remove(KEY_SOLVED).remove(KEY_BEST).apply()
+        prefs.edit { remove(KEY_SOLVED).remove(KEY_BEST) }
         _state.value = ZipStatsState()
     }
 
     private fun persist(solved: Int, map: Map<String, Double>) {
         val obj = JSONObject()
         for ((k, v) in map) obj.put(k, v)
-        prefs.edit()
-            .putInt(KEY_SOLVED, solved)
-            .putString(KEY_BEST, obj.toString())
-            .apply()
+        prefs.edit {
+            putInt(KEY_SOLVED, solved)
+            putString(KEY_BEST, obj.toString())
+        }
     }
 
     companion object {

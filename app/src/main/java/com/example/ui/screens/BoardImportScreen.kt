@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import com.example.BuildConfig
 import com.example.data.ZipSettingsState
 import com.example.model.NormalizedPoint
@@ -175,7 +176,7 @@ fun BoardImportScreen(
     ) { success ->
         val uriString = pendingCameraUriString
         if (success && !uriString.isNullOrBlank()) {
-            loadFromUri(Uri.parse(uriString))
+            loadFromUri(uriString.toUri())
         }
     }
 
