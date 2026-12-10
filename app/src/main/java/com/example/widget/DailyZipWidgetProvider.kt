@@ -107,21 +107,24 @@ class DailyZipWidgetProvider : AppWidgetProvider() {
 
     companion object {
         fun refreshAll(context: Context) {
-            val manager = AppWidgetManager.getInstance(context)
+            try {
+                val manager = AppWidgetManager.getInstance(context) ?: return
 
-            val dailyIds = manager.getAppWidgetIds(ComponentName(context, DailyZipWidgetProvider::class.java))
-            for (appWidgetId in dailyIds) {
-                updateWidget(context, manager, appWidgetId)
-            }
+                val dailyIds = manager.getAppWidgetIds(ComponentName(context, DailyZipWidgetProvider::class.java))
+                for (appWidgetId in dailyIds) {
+                    updateWidget(context, manager, appWidgetId)
+                }
 
-            val streakIds = manager.getAppWidgetIds(ComponentName(context, QuickPlayWidgetProvider::class.java))
-            for (appWidgetId in streakIds) {
-                QuickPlayWidgetProvider.updateWidget(context, manager, appWidgetId)
-            }
+                val streakIds = manager.getAppWidgetIds(ComponentName(context, QuickPlayWidgetProvider::class.java))
+                for (appWidgetId in streakIds) {
+                    QuickPlayWidgetProvider.updateWidget(context, manager, appWidgetId)
+                }
 
-            val arenaIds = manager.getAppWidgetIds(ComponentName(context, StatsArenaWidgetProvider::class.java))
-            for (appWidgetId in arenaIds) {
-                StatsArenaWidgetProvider.updateWidget(context, manager, appWidgetId)
+                val arenaIds = manager.getAppWidgetIds(ComponentName(context, StatsArenaWidgetProvider::class.java))
+                for (appWidgetId in arenaIds) {
+                    StatsArenaWidgetProvider.updateWidget(context, manager, appWidgetId)
+                }
+            } catch (_: Exception) {
             }
         }
 

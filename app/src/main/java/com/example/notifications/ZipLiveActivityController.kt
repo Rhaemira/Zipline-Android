@@ -86,9 +86,14 @@ object ZipLiveActivityController {
 
     fun canPostPromotedUpdates(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < 36) return ZipReminderScheduler.hasNotificationPermission(context)
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        return ZipReminderScheduler.hasNotificationPermission(context) &&
-            manager.canPostPromotedNotifications()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return false
+        return try {
+            ZipReminderScheduler.hasNotificationPermission(context) &&
+                manager.canPostPromotedNotifications()
+        } catch (_: Throwable) {
+            ZipReminderScheduler.hasNotificationPermission(context)
+        }
     }
 
     fun update(
@@ -313,7 +318,10 @@ object ZipLiveActivityController {
             builder.build()
         }
 
-        manager.notify(NOTIFICATION_ID, notification)
+        try {
+            manager.notify(NOTIFICATION_ID, notification)
+        } catch (_: Exception) {
+        }
     }
 
     private fun startTaskMonitor(context: Context) {
@@ -331,8 +339,11 @@ object ZipLiveActivityController {
     }
 
     fun clear(context: Context) {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.cancel(NOTIFICATION_ID)
+        try {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            manager?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {
+        }
         stopTaskMonitor(context)
     }
 }

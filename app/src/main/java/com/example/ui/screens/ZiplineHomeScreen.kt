@@ -178,6 +178,7 @@ fun ZiplineHomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .drawBehind {
+                if (size.width <= 0f || size.height <= 0f) return@drawBehind
                 drawRect(
                     brush = Brush.radialGradient(
                         colors = listOf(
@@ -185,7 +186,7 @@ fun ZiplineHomeScreen(
                             Color.Transparent
                         ),
                         center = Offset(0f, 0f),
-                        radius = size.maxDimension * 0.75f
+                        radius = maxOf(1f, size.maxDimension * 0.75f)
                     )
                 )
                 drawRect(

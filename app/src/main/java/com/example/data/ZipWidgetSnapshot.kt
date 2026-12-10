@@ -1,13 +1,8 @@
 package com.example.data
 
-import android.appwidget.AppWidgetManager
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import androidx.core.content.edit
 import com.example.widget.DailyZipWidgetProvider
-import com.example.widget.QuickPlayWidgetProvider
-import com.example.widget.StatsArenaWidgetProvider
 import org.json.JSONObject
 
 data class ZipWidgetSnapshot(
@@ -96,19 +91,23 @@ object ZipWidgetBridge {
         notifyWidgets(context)
     }
 
-    fun loadSnapshot(context: Context): ZipWidgetSnapshot? {
+    fun loadSnapshot(context: Context): ZipWidgetSnapshot? = try {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_SNAPSHOT, null) ?: return null
-        return ZipWidgetSnapshot.fromJson(raw)
+        ZipWidgetSnapshot.fromJson(raw)
+    } catch (_: Exception) {
+        null
     }
 
-    fun loadAccent(context: Context): ZipAccent {
+    fun loadAccent(context: Context): ZipAccent = try {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_ACCENT, null)
-        return ZipAccent.fromRawValue(raw)
+        ZipAccent.fromRawValue(raw)
+    } catch (_: Exception) {
+        ZipAccent.VIOLET
     }
 
-    fun loadStats(context: Context): ZipWidgetStatsSummary {
+    fun loadStats(context: Context): ZipWidgetStatsSummary = try {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val solved = prefs.getInt(KEY_SOLVED_COUNT, 0)
         val best = if (prefs.contains(KEY_BEST_TIME)) {
@@ -116,27 +115,12 @@ object ZipWidgetBridge {
         } else {
             null
         }
-        return ZipWidgetStatsSummary(solvedCount = solved, bestTimeSeconds = best)
+        ZipWidgetStatsSummary(solvedCount = solved, bestTimeSeconds = best)
+    } catch (_: Exception) {
+        ZipWidgetStatsSummary()
     }
 
     fun notifyWidgets(context: Context) {
         DailyZipWidgetProvider.refreshAll(context)
-        val manager = AppWidgetManager.getInstance(context)
-        val providers = listOf(
-            DailyZipWidgetProvider::class.java,
-            QuickPlayWidgetProvider::class.java,
-            StatsArenaWidgetProvider::class.java
-        )
-        for (providerClass in providers) {
-            val component = ComponentName(context, providerClass)
-            val ids = manager.getAppWidgetIds(component)
-            if (ids.isNotEmpty()) {
-                val intent = Intent(context, providerClass).apply {
-                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
-                }
-                context.sendBroadcast(intent)
-            }
-        }
     }
 }
