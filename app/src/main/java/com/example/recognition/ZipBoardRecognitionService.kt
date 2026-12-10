@@ -169,7 +169,9 @@ object ZipBoardRecognitionService {
         boardSize: Int,
         maxNumber: Int
     ): Map<GridPoint, List<ZipNumberCandidate>> = coroutineScope {
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val recognizer = runCatching {
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        }.getOrNull()
         val cellSize = board.width.toFloat() / boardSize.toFloat()
         val boardW = board.width
         val boardH = board.height
@@ -249,13 +251,15 @@ object ZipBoardRecognitionService {
                                 }
                             }
 
-                            val mlReads = readSingleCell(recognizer, isolated.bitmap)
-                            recordOcr(mlReads, 1.05f, isolated.topology)
+                            if (recognizer != null) {
+                                val mlReads = readSingleCell(recognizer, isolated.bitmap)
+                                recordOcr(mlReads, 1.05f, isolated.topology)
+                            }
                             isolated.bitmap.recycle()
                         }
 
                         val topConf = bestByNumber.values.maxOrNull() ?: 0f
-                        if (topConf < 0.72f) {
+                        if (recognizer != null && topConf < 0.72f) {
                             val inset = cellSize * 0.24f
                             val padded = ZipImageTools.paddedCrop(
                                 board,
@@ -290,7 +294,7 @@ object ZipBoardRecognitionService {
 
             results.toMap()
         } finally {
-            recognizer.close()
+            recognizer?.close()
         }
     }
 
