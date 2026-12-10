@@ -377,15 +377,19 @@ class ZipGame(val puzzle: ZipPuzzle) {
             return MoveResult.REJECTED
         }
 
+        val finalCheckpoint = puzzle.checkpoints.size
+        val completesBoard = _path.size + 1 == puzzle.cellCount
+        if (number == finalCheckpoint && !completesBoard) {
+            return MoveResult.REJECTED
+        }
+        if (completesBoard && number != finalCheckpoint) {
+            return MoveResult.REJECTED
+        }
+
         _path.add(to)
         visitedCells.add(to)
 
-        if (_path.size == puzzle.cellCount) {
-            if (puzzle.numberAt(to) != puzzle.checkpoints.size) {
-                _path.removeAt(_path.size - 1)
-                visitedCells.remove(to)
-                return MoveResult.REJECTED
-            }
+        if (completesBoard) {
             isComplete = true
             return MoveResult.COMPLETED
         }

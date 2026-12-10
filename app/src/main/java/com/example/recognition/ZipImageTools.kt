@@ -7,10 +7,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import androidx.core.graphics.scale
@@ -37,52 +39,105 @@ object ZipImageTools {
         val resolver = context.contentResolver
 
         val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOpts)
-        } ?: return null
+        val openedBoundsStream = try {
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+                true
+            } == true
+        } catch (_: Exception) {
+            false
+        }
 
         val rawW = boundsOpts.outWidth
         val rawH = boundsOpts.outHeight
-        if (rawW <= 0 || rawH <= 0) return null
 
-        var sampleSize = 1
-        while (max(rawW / sampleSize, rawH / sampleSize) > maxPixelSize * 2) {
-            sampleSize *= 2
+        var bitmap: Bitmap? = null
+        var decodedWithImageDecoder = false
+
+        if (openedBoundsStream && rawW > 0 && rawH > 0) {
+            var sampleSize = 1
+            while (max(rawW / sampleSize, rawH / sampleSize) > maxPixelSize * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            bitmap = try {
+                resolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                }
+            } catch (_: Exception) {
+                null
+            }
         }
 
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
+        if (bitmap == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            bitmap = try {
+                val source = ImageDecoder.createSource(resolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    val maxDim = max(w, h)
+                    if (maxDim > maxPixelSize && maxDim > 0) {
+                        val scale = maxPixelSize.toFloat() / maxDim.toFloat()
+                        decoder.setTargetSize(
+                            max(1, (w * scale).roundToInt()),
+                            max(1, (h * scale).roundToInt())
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (bitmap != null) {
+                decodedWithImageDecoder = true
+            }
         }
-        var bitmap = resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return null
 
-        val orientation = resolver.openInputStream(uri)?.use { stream ->
-            ExifInterface(stream).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )
-        } ?: ExifInterface.ORIENTATION_NORMAL
+        var current = bitmap ?: return null
+
+        if (current.config != Bitmap.Config.ARGB_8888) {
+            val softCopy = current.copy(Bitmap.Config.ARGB_8888, false)
+            if (softCopy != null && softCopy != current) {
+                current.recycle()
+                current = softCopy
+            }
+        }
 
         val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.postRotate(90f)
-                matrix.postScale(-1f, 1f)
+        if (!decodedWithImageDecoder) {
+            val orientation = try {
+                resolver.openInputStream(uri)?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                } ?: ExifInterface.ORIENTATION_NORMAL
+            } catch (_: Exception) {
+                ExifInterface.ORIENTATION_NORMAL
             }
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.postRotate(270f)
-                matrix.postScale(-1f, 1f)
+
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.postRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.postRotate(270f)
+                    matrix.postScale(-1f, 1f)
+                }
             }
         }
 
-        val maxDim = max(bitmap.width, bitmap.height)
+        val maxDim = max(current.width, current.height)
         if (maxDim > maxPixelSize) {
             val scale = maxPixelSize.toFloat() / maxDim.toFloat()
             matrix.postScale(scale, scale)
@@ -90,15 +145,15 @@ object ZipImageTools {
 
         if (!matrix.isIdentity) {
             val transformed = Bitmap.createBitmap(
-                bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true
+                current, 0, 0, current.width, current.height, matrix, true
             )
-            if (transformed != bitmap) {
-                bitmap.recycle()
-                bitmap = transformed
+            if (transformed != current) {
+                current.recycle()
+                current = transformed
             }
         }
 
-        return bitmap
+        return current
     }
 
     fun rectify(

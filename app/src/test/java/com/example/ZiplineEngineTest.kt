@@ -43,6 +43,9 @@ class ZiplineEngineTest {
                 assertEquals(puzzle.cellCount, parPath.size)
                 assertEquals(com.example.model.ZipSolveMode.SEQUENTIAL, seqMetrics.mode)
                 assertEquals(1, seqMetrics.workerCount)
+                assertEquals(1, seqMetrics.workerTraces.size)
+                assertTrue(seqMetrics.workerTraces.first().isWinner)
+                assertTrue(seqMetrics.workerTraces.first().frames.isNotEmpty())
                 if (size >= 6) {
                     assertEquals(
                         "Expected PARALLEL on ${size}x${size} ${difficulty.rawValue}, got $parMetrics",
@@ -76,6 +79,30 @@ class ZiplineEngineTest {
         assertEquals(first.puzzle.solution, second.puzzle.solution)
         assertTrue(first.number > 0)
         assertEquals(ZipDailyCalendar.dateKey(date), first.dateKey)
+    }
+
+    @Test
+    fun finalCheckpointIsRejectedUntilAllCellsVisited() {
+        // Simple 4x4 grid where checkpoint 2 is placed adjacent to checkpoint 1
+        // so it can be reached on step 2 (long before all 16 squares are crossed).
+        val checkpoints = mapOf(
+            1 to com.example.model.GridPoint(0, 0),
+            2 to com.example.model.GridPoint(0, 1)
+        )
+        val solution = ZipSolver.solve(4, checkpoints)
+        val puzzle = ZipPuzzle(
+            size = 4,
+            checkpoints = checkpoints,
+            solution = solution,
+            seed = 1UL,
+            difficulty = ZipDifficulty.HARD
+        )
+        val game = ZipGame(puzzle)
+
+        assertEquals(MoveResult.ACCEPTED, game.move(com.example.model.GridPoint(0, 0)))
+        assertEquals(MoveResult.REJECTED, game.move(com.example.model.GridPoint(0, 1)))
+        assertEquals(1, game.path.size)
+        assertFalse(game.isComplete)
     }
 
     @Test

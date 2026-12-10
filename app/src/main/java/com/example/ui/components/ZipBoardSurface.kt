@@ -166,18 +166,14 @@ fun ZipBoardSurface(
         }
     }
 
-    // Parallel 4-worker maze race + smooth solution sweep progress (draw-phase only!)
+    // Worker maze exploration + smooth solution sweep progress (draw-phase only!)
     var solutionDrawProgress by remember { mutableFloatStateOf(0f) }
     var workerRaceProgress by remember { mutableFloatStateOf(1f) }
     var workerRevealBlend by remember { mutableFloatStateOf(1f) }
     var lastPlaybackId by remember { mutableIntStateOf(-1) }
     val currentSpeed by rememberUpdatedState(uiState.solutionSpeed)
 
-    val activeWorkerTraces = if (uiState.activeSolveMode == ZipSolveMode.PARALLEL) {
-        uiState.solveMetrics?.workerTraces.orEmpty()
-    } else {
-        emptyList()
-    }
+    val activeWorkerTraces = uiState.solveMetrics?.workerTraces.orEmpty()
 
     LaunchedEffect(
         uiState.isShowingSolution,
@@ -200,14 +196,14 @@ fun ZipBoardSurface(
             return@LaunchedEffect
         }
 
-        val hasParallelRace = activeWorkerTraces.size >= 2
+        val hasWorkerTraces = activeWorkerTraces.isNotEmpty()
         if (uiState.solutionPlaybackId != lastPlaybackId) {
             lastPlaybackId = uiState.solutionPlaybackId
             if (currentSpeed == ZipSolutionSpeed.INSTANT) {
                 workerRaceProgress = 1f
                 workerRevealBlend = 1f
                 solutionDrawProgress = target
-            } else if (hasParallelRace) {
+            } else if (hasWorkerTraces) {
                 workerRaceProgress = 0f
                 workerRevealBlend = 0f
                 solutionDrawProgress = target
@@ -238,7 +234,7 @@ fun ZipBoardSurface(
                         workerRaceProgress = 1f
                         workerRevealBlend = 1f
                         solutionDrawProgress = target
-                    } else if (hasParallelRace && (workerRaceProgress < 1f || workerRevealBlend < 1f)) {
+                    } else if (hasWorkerTraces && (workerRaceProgress < 1f || workerRevealBlend < 1f)) {
                         val framesPerSecond = speed.cellsPerSecond * 1.15f
                         if (workerRaceProgress < 1f) {
                             workerRaceProgress = (workerRaceProgress + (dt * framesPerSecond) / maxRaceFrames.toFloat())

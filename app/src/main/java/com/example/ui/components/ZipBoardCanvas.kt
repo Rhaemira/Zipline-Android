@@ -90,12 +90,12 @@ fun ZipBoardCanvas(
         val wholeCount = floor(clampedProgress).toInt().coerceIn(0, route.size)
         val frac = (clampedProgress - wholeCount.toFloat()).coerceIn(0f, 1f)
 
-        val isMultiWorkerActive = workerTraces.size >= 2
-        val raceProgress = if (isMultiWorkerActive) workerRaceProgressProvider().coerceIn(0f, 1f) else 1f
-        val revealBlend = if (isMultiWorkerActive) workerRevealBlendProvider().coerceIn(0f, 1f) else 1f
+        val hasWorkerTraces = workerTraces.isNotEmpty()
+        val raceProgress = if (hasWorkerTraces) workerRaceProgressProvider().coerceIn(0f, 1f) else 1f
+        val revealBlend = if (hasWorkerTraces) workerRevealBlendProvider().coerceIn(0f, 1f) else 1f
 
         val visitedCount = when {
-            isMultiWorkerActive && revealBlend < 0.05f -> 0
+            hasWorkerTraces && revealBlend < 0.05f -> 0
             route.isEmpty() -> 0
             else -> (clampedProgress + 0.55f).toInt().coerceIn(0, route.size)
         }
@@ -106,7 +106,7 @@ fun ZipBoardCanvas(
 
         // Also highlight cells currently visited by active maze-walking workers
         val workerHeads = HashMap<GridPoint, Color>(workerTraces.size)
-        if (isMultiWorkerActive && revealBlend < 1f) {
+        if (hasWorkerTraces && revealBlend < 1f) {
             for (trace in workerTraces) {
                 val frames = trace.frames
                 if (frames.isEmpty()) continue
@@ -227,7 +227,7 @@ fun ZipBoardCanvas(
         )
         val explorersToDraw = ArrayList<ActiveExplorer>(workerTraces.size)
 
-        if (isMultiWorkerActive && revealBlend < 0.99f) {
+        if (hasWorkerTraces && revealBlend < 0.99f) {
             val totalWorkers = workerTraces.size
             for (trace in workerTraces) {
                 val frames = trace.frames
@@ -255,10 +255,17 @@ fun ZipBoardCanvas(
                 val headA = shiftedCenter(frameA.last())
                 val nextTargetCell = frameB.lastOrNull() ?: frameA.last()
                 val headB = shiftedCenter(nextTargetCell)
-                val interpHead = Offset(
-                    x = headA.x + (headB.x - headA.x) * frameFrac,
-                    y = headA.y + (headB.y - headA.y) * frameFrac
-                )
+                val isAdjacentMove = frameA.last() == nextTargetCell || frameA.last().isAdjacent(nextTargetCell)
+                val interpHead = if (isAdjacentMove) {
+                    Offset(
+                        x = headA.x + (headB.x - headA.x) * frameFrac,
+                        y = headA.y + (headB.y - headA.y) * frameFrac
+                    )
+                } else if (frameFrac < 0.5f) {
+                    headA
+                } else {
+                    headB
+                }
 
                 val trailPath = Path().apply {
                     val first = shiftedCenter(frameA[0])
@@ -267,7 +274,7 @@ fun ZipBoardCanvas(
                         val pt = shiftedCenter(frameA[i])
                         lineTo(pt.x, pt.y)
                     }
-                    if (frameB.size > frameA.size && frameFrac > 0.01f) {
+                    if (isAdjacentMove && frameB.size > frameA.size && frameFrac > 0.01f) {
                         lineTo(interpHead.x, interpHead.y)
                     }
                 }
@@ -322,7 +329,7 @@ fun ZipBoardCanvas(
         }
 
         // Compute current visual route points & tip position for final / single-path route
-        val routeAlpha = if (isMultiWorkerActive) revealBlend else 1f
+        val routeAlpha = if (hasWorkerTraces) revealBlend else 1f
         var tipOffset: Offset? = null
         var tipDirX = 0f
         var tipDirY = 0.4f
@@ -449,7 +456,7 @@ fun ZipBoardCanvas(
         }
 
         // Checkpoint markers
-        val showMarkersDone = if (isMultiWorkerActive) {
+        val showMarkersDone = if (hasWorkerTraces) {
             revealBlend > 0.35f
         } else {
             allMarkersFilled

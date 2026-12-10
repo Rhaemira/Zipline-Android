@@ -420,6 +420,93 @@ object ZipSolver {
         return ZipSolverResult(gridSolutions, hitLimit, nodes)
     }
 
+    private data class FrontierExpansion(
+        val frontier: List<List<GridPoint>>,
+        val solvedImmediately: List<GridPoint>?,
+        val expansionNodes: Int,
+        val immediateTrace: List<List<GridPoint>>
+    )
+
+    private fun expandInitialBranches(
+        size: Int,
+        checkpoints: Map<Int, GridPoint>,
+        walls: Set<ZipWall>,
+        targetBranches: Int,
+        minWorkersForShrinkStop: Int,
+        isCancelled: () -> Boolean
+    ): FrontierExpansion {
+        val startPoint = checkpoints[1] ?: return FrontierExpansion(emptyList(), null, 0, emptyList())
+        val cellCount = size * size
+        val checkpointByPoint = checkpoints.entries.associate { (k, v) -> v to k }
+        var frontier = listOf(listOf(startPoint))
+        var expansionNodes = 0
+        val trace = ArrayList<List<GridPoint>>(32).apply {
+            add(listOf(startPoint))
+        }
+
+        for (depth in 0 until (cellCount - 1)) {
+            if (frontier.size >= targetBranches || frontier.isEmpty()) break
+            val nextFrontier = ArrayList<List<GridPoint>>()
+
+            for (prefix in frontier) {
+                if (isCancelled()) {
+                    return FrontierExpansion(frontier, null, expansionNodes, trace)
+                }
+                val last = prefix.lastOrNull() ?: continue
+                val visited = prefix.toHashSet()
+                val nextExpected = (prefix.mapNotNull { checkpointByPoint[it] }.maxOrNull() ?: 0) + 1
+
+                for (neighbor in last.neighbors) {
+                    if (!neighbor.isWithin(size)) continue
+                    if (isCancelled()) {
+                        return FrontierExpansion(frontier, null, expansionNodes, trace)
+                    }
+                    if (visited.contains(neighbor)) continue
+                    if (walls.contains(ZipWall(last, neighbor))) continue
+                    val cp = checkpointByPoint[neighbor]
+                    if (cp != null && cp != nextExpected) continue
+
+                    expansionNodes += 1
+                    val candidate = prefix + neighbor
+                    trace.add(candidate)
+                    val viability = search(
+                        size = size,
+                        checkpoints = checkpoints,
+                        walls = walls,
+                        prefix = candidate,
+                        nodeLimit = 1,
+                        maxSolutions = 1,
+                        isCancelled = isCancelled
+                    )
+                    viability.solutions.firstOrNull()?.let { solution ->
+                        trace.add(solution)
+                        return FrontierExpansion(
+                            frontier = listOf(candidate),
+                            solvedImmediately = solution,
+                            expansionNodes = expansionNodes + viability.nodes,
+                            immediateTrace = trace
+                        )
+                    }
+                    if (viability.hitLimit) {
+                        nextFrontier.add(candidate)
+                    }
+                }
+            }
+            if (nextFrontier.isEmpty()) break
+            if (frontier.size >= 2 && nextFrontier.size < frontier.size && nextFrontier.size < minWorkersForShrinkStop) {
+                break
+            }
+            frontier = nextFrontier
+        }
+
+        return FrontierExpansion(
+            frontier = frontier,
+            solvedImmediately = null,
+            expansionNodes = expansionNodes,
+            immediateTrace = trace
+        )
+    }
+
     fun solveSequential(
         size: Int,
         checkpoints: Map<Int, GridPoint>,
@@ -429,25 +516,112 @@ object ZipSolver {
     ): Pair<List<GridPoint>, ZipSolveMetrics> {
         validate(size, checkpoints)
         val start = System.nanoTime()
-        val result = search(
+
+        val expansion = expandInitialBranches(
             size = size,
             checkpoints = checkpoints,
             walls = walls,
-            nodeLimit = nodeLimit,
-            maxSolutions = 1,
+            targetBranches = maxOf(ZipWorkerPool.workerCount * 2, 8),
+            minWorkersForShrinkStop = 1,
             isCancelled = isCancelled
         )
+
+        expansion.solvedImmediately?.let { sol ->
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000.0
+            val frames = normalizeWorkerFrames(expansion.immediateTrace, maxFrames = 84)
+            return sol to ZipSolveMetrics(
+                mode = ZipSolveMode.SEQUENTIAL,
+                workerCount = 1,
+                elapsedMilliseconds = elapsedMs,
+                nodesExplored = expansion.expansionNodes,
+                workerTraces = listOf(
+                    ZipWorkerTrace(
+                        workerIndex = 0,
+                        frames = frames,
+                        isWinner = true,
+                        nodesExplored = expansion.expansionNodes
+                    )
+                )
+            )
+        }
+
+        val trace = ArrayList<List<GridPoint>>(200)
+        var totalNodes = expansion.expansionNodes
+        var hitLimit = false
+        var solution: List<GridPoint>? = null
+        val branches = expansion.frontier
+
+        if (branches.isNotEmpty()) {
+            val perBranchLimit = maxOf(100_000, nodeLimit / maxOf(1, branches.size))
+            for (branch in branches) {
+                if (isCancelled()) {
+                    hitLimit = true
+                    break
+                }
+                for (len in 1..branch.size) {
+                    trace.add(branch.subList(0, len))
+                }
+                val result = search(
+                    size = size,
+                    checkpoints = checkpoints,
+                    walls = walls,
+                    prefix = branch,
+                    nodeLimit = perBranchLimit,
+                    maxSolutions = 1,
+                    traceFrames = trace,
+                    maxTraceFrames = 220,
+                    isCancelled = isCancelled
+                )
+                totalNodes += result.nodes
+                if (result.hitLimit) hitLimit = true
+                val sol = result.solutions.firstOrNull()
+                if (sol != null) {
+                    solution = sol
+                    if (trace.lastOrNull() != sol) trace.add(sol)
+                    break
+                }
+            }
+        }
+
+        if (solution == null && !isCancelled()) {
+            val fallback = search(
+                size = size,
+                checkpoints = checkpoints,
+                walls = walls,
+                nodeLimit = nodeLimit,
+                maxSolutions = 1,
+                traceFrames = trace,
+                maxTraceFrames = 220,
+                isCancelled = isCancelled
+            )
+            totalNodes += fallback.nodes
+            if (fallback.hitLimit) hitLimit = true
+            solution = fallback.solutions.firstOrNull()
+            if (solution != null && trace.lastOrNull() != solution) {
+                trace.add(solution)
+            }
+        }
+
         val elapsedMs = (System.nanoTime() - start) / 1_000_000.0
-        val solution = result.solutions.firstOrNull() ?: throw if (result.hitLimit) {
+        val found = solution ?: throw if (hitLimit) {
             ZipSolverException.SearchLimitReached()
         } else {
             ZipSolverException.NoSolution()
         }
-        return solution to ZipSolveMetrics(
+
+        return found to ZipSolveMetrics(
             mode = ZipSolveMode.SEQUENTIAL,
             workerCount = 1,
             elapsedMilliseconds = elapsedMs,
-            nodesExplored = result.nodes
+            nodesExplored = totalNodes,
+            workerTraces = listOf(
+                ZipWorkerTrace(
+                    workerIndex = 0,
+                    frames = normalizeWorkerFrames(trace, maxFrames = 84),
+                    isWinner = true,
+                    nodesExplored = totalNodes
+                )
+            )
         )
     }
 
@@ -462,67 +636,35 @@ object ZipSolver {
         val ctx = currentCoroutineContext()
         val start = System.nanoTime()
         val workers = maxOf(1, workerCount)
-
         val targetBranches = maxOf(workers * 2, 8)
-        val startPoint = checkpoints[1] ?: throw ZipSolverException.NoSolution()
-        val cellCount = size * size
-        var frontier = listOf(listOf(startPoint))
-        var expansionNodes = 0
 
-        val checkpointByPoint = checkpoints.entries.associate { (k, v) -> v to k }
+        val expansion = expandInitialBranches(
+            size = size,
+            checkpoints = checkpoints,
+            walls = walls,
+            targetBranches = targetBranches,
+            minWorkersForShrinkStop = workers,
+            isCancelled = { !ctx.isActive }
+        )
 
-        for (depth in 0 until (cellCount - 1)) {
-            if (frontier.size >= targetBranches || frontier.isEmpty()) break
-            val nextFrontier = ArrayList<List<GridPoint>>()
-
-            for (prefix in frontier) {
-                if (!ctx.isActive) throw CancellationException()
-                val last = prefix.lastOrNull() ?: continue
-                val visited = prefix.toHashSet()
-                val nextExpected = (prefix.mapNotNull { checkpointByPoint[it] }.maxOrNull() ?: 0) + 1
-
-                for (neighbor in last.neighbors) {
-                    if (!neighbor.isWithin(size)) continue
-                    if (!ctx.isActive) throw CancellationException()
-                    if (visited.contains(neighbor)) continue
-                    if (walls.contains(ZipWall(last, neighbor))) continue
-                    val cp = checkpointByPoint[neighbor]
-                    if (cp != null && cp != nextExpected) continue
-
-                    expansionNodes += 1
-                    val candidate = prefix + neighbor
-                    val viability = search(
-                        size = size,
-                        checkpoints = checkpoints,
-                        walls = walls,
-                        prefix = candidate,
-                        nodeLimit = 1,
-                        maxSolutions = 1,
-                        isCancelled = { !ctx.isActive }
-                    )
-                    viability.solutions.firstOrNull()?.let { solution ->
-                        val elapsed = (System.nanoTime() - start) / 1_000_000.0
-                        val branches = maxOf(frontier.size, nextFrontier.size + 1)
-                        val parallelUsed = workers >= 2 && branches >= 2
-                        return solution to ZipSolveMetrics(
-                            mode = if (parallelUsed) ZipSolveMode.PARALLEL else ZipSolveMode.SEQUENTIAL,
-                            workerCount = if (parallelUsed) minOf(workers, branches) else 1,
-                            elapsedMilliseconds = elapsed,
-                            nodesExplored = expansionNodes + viability.nodes
-                        )
-                    }
-                    if (viability.hitLimit) {
-                        nextFrontier.add(candidate)
-                    }
-                }
-            }
-            if (nextFrontier.isEmpty()) break
-            if (frontier.size >= 2 && nextFrontier.size < frontier.size && nextFrontier.size < workers) {
-                break
-            }
-            frontier = nextFrontier
+        expansion.solvedImmediately?.let { sol ->
+            val elapsed = (System.nanoTime() - start) / 1_000_000.0
+            val trace = ZipWorkerTrace(
+                workerIndex = 0,
+                frames = normalizeWorkerFrames(expansion.immediateTrace, maxFrames = 44),
+                isWinner = true,
+                nodesExplored = expansion.expansionNodes
+            )
+            return sol to ZipSolveMetrics(
+                mode = ZipSolveMode.SEQUENTIAL,
+                workerCount = 1,
+                elapsedMilliseconds = elapsed,
+                nodesExplored = expansion.expansionNodes,
+                workerTraces = listOf(trace)
+            )
         }
 
+        val frontier = expansion.frontier
         if (frontier.isEmpty()) throw ZipSolverException.NoSolution()
 
         if (frontier.size < 2 || workers < 2) {
@@ -534,11 +676,9 @@ object ZipSolver {
                 isCancelled = { !ctx.isActive }
             )
             val elapsed = (System.nanoTime() - start) / 1_000_000.0
-            return solution to ZipSolveMetrics(
-                mode = ZipSolveMode.SEQUENTIAL,
-                workerCount = 1,
+            return solution to metrics.copy(
                 elapsedMilliseconds = elapsed,
-                nodesExplored = expansionNodes + metrics.nodesExplored
+                nodesExplored = expansion.expansionNodes + metrics.nodesExplored
             )
         }
 
@@ -549,16 +689,15 @@ object ZipSolver {
             buckets[idx % activeWorkers].add(branch)
         }
 
-        val raceResult = runParallelRaceWithTraces(
+        return runParallelRaceWithTraces(
             size = size,
             checkpoints = checkpoints,
             walls = walls,
             buckets = buckets,
             perBranchLimit = perBranchLimit,
-            expansionNodes = expansionNodes,
+            expansionNodes = expansion.expansionNodes,
             startNano = start
         )
-        return raceResult
     }
 
     private suspend fun runParallelRaceWithTraces(
@@ -642,7 +781,7 @@ object ZipSolver {
 
                 workerTracesArray[wIdx] = ZipWorkerTrace(
                     workerIndex = wIdx,
-                    frames = normalizeWorkerFrames(trace),
+                    frames = normalizeWorkerFrames(trace, maxFrames = 44),
                     isWinner = didWin,
                     nodesExplored = workerNodes
                 )
@@ -670,7 +809,10 @@ object ZipSolver {
         )
     }
 
-    private fun normalizeWorkerFrames(raw: List<List<GridPoint>>): List<List<GridPoint>> {
+    private fun normalizeWorkerFrames(
+        raw: List<List<GridPoint>>,
+        maxFrames: Int = 48
+    ): List<List<GridPoint>> {
         if (raw.size <= 1) return raw
         val deduped = ArrayList<List<GridPoint>>(raw.size)
         for (frame in raw) {
@@ -678,11 +820,12 @@ object ZipSolver {
                 deduped.add(frame)
             }
         }
-        if (deduped.size <= 48) return deduped
-        val sampled = ArrayList<List<GridPoint>>(48)
+        val cap = maxOf(2, maxFrames)
+        if (deduped.size <= cap) return deduped
+        val sampled = ArrayList<List<GridPoint>>(cap)
         val lastIdx = deduped.lastIndex
-        for (i in 0 until 47) {
-            val srcIdx = ((i.toDouble() / 47.0) * lastIdx).toInt().coerceIn(0, lastIdx)
+        for (i in 0 until (cap - 1)) {
+            val srcIdx = ((i.toDouble() / (cap - 1).toDouble()) * lastIdx).toInt().coerceIn(0, lastIdx)
             sampled.add(deduped[srcIdx])
         }
         sampled.add(deduped.last())

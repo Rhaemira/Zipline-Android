@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.edit
 import com.example.widget.DailyZipWidgetProvider
+import com.example.widget.QuickPlayWidgetProvider
+import com.example.widget.StatsArenaWidgetProvider
 import org.json.JSONObject
 
 data class ZipWidgetSnapshot(
@@ -53,10 +55,17 @@ data class ZipWidgetSnapshot(
     }
 }
 
+data class ZipWidgetStatsSummary(
+    val solvedCount: Int = 0,
+    val bestTimeSeconds: Double? = null
+)
+
 object ZipWidgetBridge {
     private const val PREFS_NAME = "zip_widget_bridge"
     private const val KEY_SNAPSHOT = "zip.widget.snapshot.v1"
     private const val KEY_ACCENT = "zip.widget.accent"
+    private const val KEY_SOLVED_COUNT = "zip.widget.stats.solved"
+    private const val KEY_BEST_TIME = "zip.widget.stats.best6x6"
 
     fun publish(context: Context, snapshot: ZipWidgetSnapshot) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -74,6 +83,19 @@ object ZipWidgetBridge {
         notifyWidgets(context)
     }
 
+    fun publishStats(context: Context, solvedCount: Int, bestTimeSeconds: Double?) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit {
+                putInt(KEY_SOLVED_COUNT, solvedCount)
+                if (bestTimeSeconds != null) {
+                    putFloat(KEY_BEST_TIME, bestTimeSeconds.toFloat())
+                } else {
+                    remove(KEY_BEST_TIME)
+                }
+            }
+        notifyWidgets(context)
+    }
+
     fun loadSnapshot(context: Context): ZipWidgetSnapshot? {
         val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_SNAPSHOT, null) ?: return null
@@ -86,17 +108,35 @@ object ZipWidgetBridge {
         return ZipAccent.fromRawValue(raw)
     }
 
-    private fun notifyWidgets(context: Context) {
+    fun loadStats(context: Context): ZipWidgetStatsSummary {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val solved = prefs.getInt(KEY_SOLVED_COUNT, 0)
+        val best = if (prefs.contains(KEY_BEST_TIME)) {
+            prefs.getFloat(KEY_BEST_TIME, 0f).toDouble()
+        } else {
+            null
+        }
+        return ZipWidgetStatsSummary(solvedCount = solved, bestTimeSeconds = best)
+    }
+
+    fun notifyWidgets(context: Context) {
         DailyZipWidgetProvider.refreshAll(context)
         val manager = AppWidgetManager.getInstance(context)
-        val component = ComponentName(context, DailyZipWidgetProvider::class.java)
-        val ids = manager.getAppWidgetIds(component)
-        if (ids.isNotEmpty()) {
-            val intent = Intent(context, DailyZipWidgetProvider::class.java).apply {
-                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
-                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+        val providers = listOf(
+            DailyZipWidgetProvider::class.java,
+            QuickPlayWidgetProvider::class.java,
+            StatsArenaWidgetProvider::class.java
+        )
+        for (providerClass in providers) {
+            val component = ComponentName(context, providerClass)
+            val ids = manager.getAppWidgetIds(component)
+            if (ids.isNotEmpty()) {
+                val intent = Intent(context, providerClass).apply {
+                    action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                    putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                }
+                context.sendBroadcast(intent)
             }
-            context.sendBroadcast(intent)
         }
     }
 }

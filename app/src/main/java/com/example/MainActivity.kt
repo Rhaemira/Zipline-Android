@@ -1,10 +1,14 @@
 package com.example
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,6 +16,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.notifications.ZipReminderScheduler
 import com.example.ui.screens.BoardEditorScreen
 import com.example.ui.screens.BoardImportScreen
 import com.example.ui.screens.DailyChallengeScreen
@@ -31,12 +36,12 @@ private object Routes {
 
 class MainActivity : ComponentActivity() {
     private val viewModel: ZipGameViewModel by viewModels()
-    private val deepLinkDailyTrigger = MutableStateFlow(false)
+    private val deepLinkTarget = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        checkDailyDeepLink(intent)
+        checkDeepLink(intent)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -44,7 +49,27 @@ class MainActivity : ComponentActivity() {
             val stats by viewModel.statsState.collectAsStateWithLifecycle()
             val dailyState by viewModel.dailyState.collectAsStateWithLifecycle()
             val pendingEditorBoard by viewModel.pendingEditorBoard.collectAsStateWithLifecycle()
-            val openDaily by deepLinkDailyTrigger.collectAsStateWithLifecycle()
+            val pendingDeepLink by deepLinkTarget.collectAsStateWithLifecycle()
+
+            val livePermissionLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                if (granted) {
+                    viewModel.onNotificationPermissionGranted()
+                }
+            }
+
+            LaunchedEffect(uiState.hasStarted, settings.liveActivityEnabled, settings.notificationPrompted) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    uiState.hasStarted &&
+                    settings.liveActivityEnabled &&
+                    !settings.notificationPrompted &&
+                    !ZipReminderScheduler.hasNotificationPermission(this@MainActivity)
+                ) {
+                    viewModel.markNotificationPrompted()
+                    livePermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
 
             ZiplineTheme(
                 accent = settings.accent,
@@ -52,12 +77,21 @@ class MainActivity : ComponentActivity() {
             ) {
                 val navController = rememberNavController()
 
-                LaunchedEffect(openDaily) {
-                    if (openDaily) {
-                        deepLinkDailyTrigger.value = false
-                        viewModel.refreshTodayDaily()
-                        navController.navigate(Routes.DAILY) {
-                            launchSingleTop = true
+                LaunchedEffect(pendingDeepLink) {
+                    when (pendingDeepLink) {
+                        "daily" -> {
+                            deepLinkTarget.value = null
+                            viewModel.refreshTodayDaily()
+                            navController.navigate(Routes.DAILY) {
+                                launchSingleTop = true
+                            }
+                        }
+                        "play" -> {
+                            deepLinkTarget.value = null
+                            if (uiState.isComplete) {
+                                viewModel.generateNewPuzzle()
+                            }
+                            navController.popBackStack(Routes.HOME, inclusive = false)
                         }
                     }
                 }
@@ -162,7 +196,7 @@ class MainActivity : ComponentActivity() {
                             onSetHaptics = viewModel::setHapticsEnabled,
                             onSetLiveActivity = viewModel::setLiveActivityEnabled,
                             onConfigureReminder = viewModel::configureDailyReminder,
-                            onResetStats = { viewModel.statsStore.reset() },
+                            onResetStats = viewModel::resetStats,
                             onBack = { navController.popBackStack() }
                         )
                     }
@@ -171,21 +205,26 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        com.example.widget.DailyZipWidgetProvider.refreshAll(applicationContext)
+    override fun onStart() {
+        super.onStart()
+        viewModel.onAppForegrounded()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.onAppBackgrounded()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        checkDailyDeepLink(intent)
+        checkDeepLink(intent)
     }
 
-    private fun checkDailyDeepLink(intent: Intent?) {
+    private fun checkDeepLink(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "zipline" && data.host == "daily") {
-            deepLinkDailyTrigger.value = true
+        if (data.scheme == "zipline" && (data.host == "daily" || data.host == "play")) {
+            deepLinkTarget.value = data.host
         }
     }
 }

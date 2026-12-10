@@ -67,6 +67,7 @@ import com.example.data.ZipAccent
 import com.example.data.ZipAppearance
 import com.example.data.ZipSettingsState
 import com.example.data.ZipStatsState
+import com.example.notifications.ZipLiveActivityController
 import com.example.notifications.ZipReminderScheduler
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.viewmodel.ZipGameViewModel
@@ -287,7 +288,7 @@ fun SettingsScreen(
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        text = "Show live timer, cell progress, and pause control on status bar & lock screen.",
+                                        text = "Show live timer, cell progress, and pause control on Dynamic Island / Live Updates, lock screen, and status bar when leaving the app.",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -308,6 +309,41 @@ fun SettingsScreen(
                                     },
                                     modifier = Modifier.testTag("settings_live_activity_switch")
                                 )
+                            }
+                            if (Build.VERSION.SDK_INT >= 36 &&
+                                settings.liveActivityEnabled &&
+                                ZipReminderScheduler.hasNotificationPermission(context) &&
+                                !ZipLiveActivityController.canPostPromotedUpdates(context)
+                            ) {
+                                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            val promoIntent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+                                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                            }
+                                            try {
+                                                context.startActivity(promoIntent)
+                                            } catch (_: Exception) {
+                                                context.startActivity(
+                                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .testTag("settings_promoted_live_row"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Allow Live Chip in system settings",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = accent,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                             HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             Row(
@@ -384,7 +420,7 @@ fun SettingsScreen(
                 }
 
                 item {
-                    SettingsSection(title = "HOME SCREEN WIDGET") {
+                    SettingsSection(title = "HOME SCREEN WIDGETS") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -399,11 +435,11 @@ fun SettingsScreen(
                             )
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
-                                    text = "Daily Zip widget",
+                                    text = "3 Zipline widgets available",
                                     style = MaterialTheme.typography.titleMedium
                                 )
                                 Text(
-                                    text = "Touch and hold your home screen, choose Widgets, and drag Daily Zip to keep your daily route and streak one tap away.",
+                                    text = "Touch and hold your home screen and choose Widgets to add Daily Zip (challenge & route art), Zip Streak (compact counter), or Zip Arena & Stats (solve stats & quick play).",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

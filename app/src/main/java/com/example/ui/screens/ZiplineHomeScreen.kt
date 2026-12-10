@@ -944,7 +944,7 @@ private fun HintOrSolutionBanner(
                             text = if (uiState.activeSolveMode == ZipSolveMode.PARALLEL) {
                                 "Solving across ${ZipWorkerPool.workerCount} parallel workers…"
                             } else {
-                                "Solving sequentially…"
+                                "Solving sequentially with 1 worker…"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -965,7 +965,7 @@ private fun HintOrSolutionBanner(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (uiState.activeSolveMode == ZipSolveMode.PARALLEL && metrics.workerTraces.size >= 2) {
+                        if (metrics.workerTraces.isNotEmpty()) {
                             Row(
                                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
@@ -78,32 +79,48 @@ object ZipLiveActivityController {
             enableVibration(false)
             enableLights(false)
             setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         manager.createNotificationChannel(channel)
+    }
+
+    fun canPostPromotedUpdates(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < 36) return ZipReminderScheduler.hasNotificationPermission(context)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        return ZipReminderScheduler.hasNotificationPermission(context) &&
+            manager.canPostPromotedNotifications()
     }
 
     fun update(
         context: Context,
         state: ZipGameUiState,
         accent: ZipAccent,
-        liveActivityEnabled: Boolean
+        liveActivityEnabled: Boolean,
+        isAppInForeground: Boolean = true
     ) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val isActivePuzzle = (state.phase == ZipSessionPhase.PLAYING || state.phase == ZipSessionPhase.PAUSED) &&
+            state.hasStarted
         val shouldShow = liveActivityEnabled &&
             ZipReminderScheduler.hasNotificationPermission(context) &&
-            (state.phase == ZipSessionPhase.PLAYING ||
-                state.phase == ZipSessionPhase.PAUSED ||
-                (state.phase == ZipSessionPhase.COMPLETED && state.hasStarted))
+            (isActivePuzzle || (state.phase == ZipSessionPhase.COMPLETED && state.hasStarted))
 
         if (!shouldShow) {
             manager.cancel(NOTIFICATION_ID)
+            stopTaskMonitor(context)
             return
         }
 
         ensureChannel(context)
+        if (isActivePuzzle && isAppInForeground) {
+            startTaskMonitor(context)
+        } else if (state.phase == ZipSessionPhase.COMPLETED) {
+            stopTaskMonitor(context)
+        }
 
         val cellCount = maxOf(1, state.puzzle.cellCount)
         val filled = state.path.size.coerceIn(0, cellCount)
+        val pct = ((filled * 100f) / cellCount.toFloat()).toInt().coerceIn(0, 100)
         val totalCheckpoints = maxOf(1, state.puzzle.checkpoints.size)
         val nextCp = minOf(state.nextCheckpoint, totalCheckpoints)
         val accentArgb = AndroidColor.rgb(
@@ -127,7 +144,7 @@ object ZipLiveActivityController {
                     "Paused · ${state.puzzleDescription}"
                 }
             }
-            state.activeDailyDateKey != null -> "Daily Zip Live"
+            state.activeDailyDateKey != null -> "Daily Zip · $pct%"
             else -> "Zipline · ${state.puzzleDescription}"
         }
 
@@ -136,10 +153,10 @@ object ZipLiveActivityController {
                 "All $cellCount cells connected in ${ZipGameViewModel.formatDuration(state.elapsedSeconds)}"
             }
             ZipSessionPhase.PAUSED -> {
-                "$filled / $cellCount cells · Timer paused at ${ZipGameViewModel.formatDuration(state.elapsedSeconds)}"
+                "$filled/$cellCount cells ($pct%) · Paused at ${ZipGameViewModel.formatDuration(state.elapsedSeconds)}"
             }
             else -> {
-                "$filled / $cellCount cells · Next #$nextCp"
+                "$filled/$cellCount cells ($pct%) · Next #$nextCp"
             }
         }
 
@@ -191,9 +208,11 @@ object ZipLiveActivityController {
         val startWhenMs = System.currentTimeMillis() - (state.elapsedSeconds * 1000.0).toLong()
 
         val notification = if (Build.VERSION.SDK_INT >= 36) {
+            val trackerIcon = Icon.createWithResource(context, R.drawable.ic_stat_zipline)
             val progressStyle = Notification.ProgressStyle()
                 .setStyledByProgress(true)
                 .setProgress(filled)
+                .setProgressTrackerIcon(trackerIcon)
                 .setProgressSegments(
                     listOf(
                         Notification.ProgressStyle.Segment(cellCount).setColor(accentArgb)
@@ -219,19 +238,24 @@ object ZipLiveActivityController {
                 }
 
             val extras = Bundle().apply {
-                putBoolean("android.requestPromotedOngoing", isPlaying || state.phase == ZipSessionPhase.PAUSED)
+                putBoolean(
+                    "android.requestPromotedOngoing",
+                    isPlaying || state.phase == ZipSessionPhase.PAUSED
+                )
             }
 
             Notification.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_zipline)
+                .setColor(accentArgb)
                 .setContentTitle(title)
                 .setContentText(contentText)
-                .setSubText(if (isPlaying) "Active puzzle" else if (state.phase == ZipSessionPhase.PAUSED) "Paused" else "Completed")
+                .setSubText(if (isPlaying) "Live Route" else if (state.phase == ZipSessionPhase.PAUSED) "Paused" else "Completed")
                 .setShortCriticalText(shortChipText)
                 .setOngoing(state.phase != ZipSessionPhase.COMPLETED)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(state.phase == ZipSessionPhase.COMPLETED)
                 .setCategory(Notification.CATEGORY_PROGRESS)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setContentIntent(pendingTap)
                 .setDeleteIntent(pendingDismiss)
                 .addExtras(extras)
@@ -260,13 +284,14 @@ object ZipLiveActivityController {
         } else {
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_zipline)
+                .setColor(accentArgb)
                 .setContentTitle(title)
                 .setContentText(contentText)
                 .setSubText(shortChipText)
                 .setOngoing(state.phase != ZipSessionPhase.COMPLETED)
                 .setOnlyAlertOnce(true)
                 .setAutoCancel(state.phase == ZipSessionPhase.COMPLETED)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setCategory(NotificationCompat.CATEGORY_PROGRESS)
                 .setProgress(cellCount, filled, false)
@@ -291,8 +316,23 @@ object ZipLiveActivityController {
         manager.notify(NOTIFICATION_ID, notification)
     }
 
+    private fun startTaskMonitor(context: Context) {
+        try {
+            context.startService(Intent(context, ZipLiveSessionService::class.java))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopTaskMonitor(context: Context) {
+        try {
+            context.stopService(Intent(context, ZipLiveSessionService::class.java))
+        } catch (_: Exception) {
+        }
+    }
+
     fun clear(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.cancel(NOTIFICATION_ID)
+        stopTaskMonitor(context)
     }
 }

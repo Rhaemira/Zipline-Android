@@ -151,6 +151,7 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
     private var accumulatedSeconds: Double = 0.0
     private var runningSinceMillis: Long? = null
     private var liveDismissedForSession: Boolean = false
+    private var isAppForeground: Boolean = true
 
     private var hintJob: Job? = null
     private var hintClearJob: Job? = null
@@ -164,6 +165,7 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
         uiState = _uiState.asStateFlow()
 
         ZipWidgetBridge.publishAccent(application, settingsStore.state.value.accent)
+        publishWidgetStats()
 
         viewModelScope.launch {
             ZipLiveSessionBus.actions.collect { action ->
@@ -217,16 +219,28 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
         return maxOf(0.0, accumulatedSeconds + running)
     }
 
-    private fun pushLiveActivityUpdate() {
+    private fun pushLiveActivityUpdate(clearDismissal: Boolean = false) {
+        if (clearDismissal) {
+            liveDismissedForSession = false
+        }
         if (liveDismissedForSession) return
-        val st = _uiState.value
+        val st = _uiState.value.copy(elapsedSeconds = currentElapsed())
+        _uiState.value = st
         val settings = settingsStore.state.value
         ZipLiveActivityController.update(
             context = getApplication(),
             state = st,
             accent = settings.accent,
-            liveActivityEnabled = settings.liveActivityEnabled
+            liveActivityEnabled = settings.liveActivityEnabled,
+            isAppInForeground = isAppForeground
         )
+    }
+
+    private fun publishWidgetStats() {
+        val currentStats = statsStore.state.value
+        val best = statsStore.bestTime(6, ZipDifficulty.MEDIUM, true)
+            ?: currentStats.bestTimes.values.minOrNull()
+        ZipWidgetBridge.publishStats(getApplication(), currentStats.solvedCount, best)
     }
 
     private fun syncGameState(
@@ -614,10 +628,40 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
         liveDismissedForSession = false
         settingsStore.setLiveActivityEnabled(enabled)
         if (enabled) {
-            pushLiveActivityUpdate()
+            pushLiveActivityUpdate(clearDismissal = true)
         } else {
             ZipLiveActivityController.clear(getApplication())
         }
+    }
+
+    fun markNotificationPrompted() {
+        settingsStore.setNotificationPrompted()
+    }
+
+    fun onNotificationPermissionGranted() {
+        pushLiveActivityUpdate(clearDismissal = true)
+    }
+
+    fun onAppBackgrounded() {
+        isAppForeground = false
+        val st = _uiState.value
+        if (st.hasStarted && (st.phase == ZipSessionPhase.PLAYING || st.phase == ZipSessionPhase.PAUSED)) {
+            pushLiveActivityUpdate()
+        }
+    }
+
+    fun onAppForegrounded() {
+        isAppForeground = true
+        val st = _uiState.value
+        if (st.hasStarted && (st.phase == ZipSessionPhase.PLAYING || st.phase == ZipSessionPhase.PAUSED)) {
+            pushLiveActivityUpdate()
+        }
+        ZipWidgetBridge.notifyWidgets(getApplication())
+    }
+
+    fun resetStats() {
+        statsStore.reset()
+        publishWidgetStats()
     }
 
     fun configureDailyReminder(enabled: Boolean, hour: Int, minute: Int): Boolean {
@@ -697,6 +741,7 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
             showCompletion = true,
             elapsedSeconds = time
         )
+        publishWidgetStats()
         pushLiveActivityUpdate()
     }
 

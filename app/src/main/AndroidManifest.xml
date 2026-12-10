@@ -58,7 +58,8 @@
 
         <receiver
             android:name=".widget.DailyZipWidgetProvider"
-            android:exported="true">
+            android:exported="true"
+            android:label="@string/widget_label_daily">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -66,6 +67,35 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/daily_zip_widget_info" />
         </receiver>
+
+        <receiver
+            android:name=".widget.QuickPlayWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_streak">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_play_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.StatsArenaWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label_arena">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/stats_arena_widget_info" />
+        </receiver>
+
+        <service
+            android:name=".notifications.ZipLiveSessionService"
+            android:exported="false"
+            android:stopWithTask="false" />
 
         <receiver
             android:name=".notifications.DailyReminderReceiver"
