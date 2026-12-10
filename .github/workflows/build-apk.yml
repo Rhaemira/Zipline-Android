@@ -1,4 +1,4 @@
-name: Build Release APK & AAB
+name: Build Release APK
 
 on:
   push:
@@ -76,30 +76,64 @@ jobs:
           gradle-version: '9.3.1'
           cache-provider: basic
 
-      - name: Build shrunk Release APK & AAB
+      - name: Build shrunk Release APK
         run: |
           if [ -f ./gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             sed -i 's/\r$//' ./gradlew
             chmod +x ./gradlew
-            ./gradlew :app:assembleRelease :app:bundleRelease --stacktrace --console=plain
+            ./gradlew :app:assembleRelease --stacktrace --console=plain
           else
             echo "::notice::Gradle wrapper files incomplete; falling back to pre-installed Gradle 9.3.1"
-            gradle :app:assembleRelease :app:bundleRelease --stacktrace --console=plain
+            gradle :app:assembleRelease --stacktrace --console=plain
           fi
 
-      - name: Upload Release APK
+      - name: Sign Release APK (v1, v2, v3) & verify
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Zipline-release.apk
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(ls "$SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)"
+
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$RELEASE_KEY_ALIAS" ]; then
+            echo "Signing with repository release keystore secret..."
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > release.keystore
+            KEY_PASS="${RELEASE_KEY_PASSWORD:-$RELEASE_KEYSTORE_PASSWORD}"
+            "$APKSIGNER" sign \
+              --ks release.keystore \
+              --ks-pass "pass:$RELEASE_KEYSTORE_PASSWORD" \
+              --ks-key-alias "$RELEASE_KEY_ALIAS" \
+              --key-pass "pass:$KEY_PASS" \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              Zipline-release.apk
+            rm -f release.keystore
+          else
+            echo "No RELEASE_KEYSTORE_* secrets set; signing v1+v2+v3 with project keystore..."
+            "$APKSIGNER" sign \
+              --ks debug.keystore \
+              --ks-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --key-pass pass:android \
+              --v1-signing-enabled true \
+              --v2-signing-enabled true \
+              --v3-signing-enabled true \
+              Zipline-release.apk
+          fi
+
+          "$APKSIGNER" verify --verbose --print-certs Zipline-release.apk
+          ls -lh Zipline-release.apk
+
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: zipline-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          path: Zipline-release.apk
           if-no-files-found: error
-
-      - name: Upload Play Store Bundle (AAB)
-        uses: actions/upload-artifact@v4
-        with:
-          name: zipline-release-aab
-          path: app/build/outputs/bundle/release/app-release.aab
-          if-no-files-found: warn
 
       - name: Publish GitHub Release with direct APK
         if: success()
@@ -107,13 +141,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Zipline-release.apk
           TAG="build-${GITHUB_RUN_NUMBER}"
           gh release delete "$TAG" --yes >/dev/null 2>&1 || true
           gh release create "$TAG" \
             Zipline-release.apk \
-            app/build/outputs/bundle/release/app-release.aab \
             --target "${GITHUB_SHA}" \
             --title "Zipline Build #${GITHUB_RUN_NUMBER}" \
-            --notes "Tap **Zipline-release.apk** below to download and install directly on Android (no zip extraction needed)."
-
+            --notes "Tap **Zipline-release.apk** below to download, then open it from your phone's **Downloads** folder in a file manager."
