@@ -46,33 +46,36 @@ object ZipBoardRecognitionService {
         val bitmap = ZipImageTools.uprightBitmap(context, uri, maxPixelSize = 2400)
             ?: throw ZipBoardRecognitionException.InvalidImage()
 
-        val gridMatch = detectGridQuad(bitmap)
-        if (gridMatch != null) {
-            ZipPreparedImage(
-                bitmap = bitmap,
-                quad = gridMatch.first,
-                estimatedSize = gridMatch.second
-            )
-        } else {
-            val quad = ZipQuad.centeredSquare(bitmap.width, bitmap.height)
-            val size = estimateBoardSize(bitmap, quad) ?: 6
-            ZipPreparedImage(
-                bitmap = bitmap,
-                quad = quad,
-                estimatedSize = size
-            )
-        }
+        val (quad, size) = autoAlign(bitmap)
+        ZipPreparedImage(
+            bitmap = bitmap,
+            quad = quad,
+            estimatedSize = size
+        )
     }
 
     fun detectQuad(bitmap: Bitmap): ZipQuad? = detectGridQuad(bitmap)?.first
+
+    fun autoAlign(bitmap: Bitmap): Pair<ZipQuad, Int> {
+        val gridMatch = detectGridQuad(bitmap)
+        return if (gridMatch != null) {
+            val refinedSize = estimateBoardSize(bitmap, gridMatch.first) ?: gridMatch.second
+            gridMatch.first to refinedSize
+        } else {
+            val fallbackQuad = ZipQuad.centeredSquare(bitmap.width, bitmap.height)
+            val estimated = estimateBoardSize(bitmap, fallbackQuad) ?: 6
+            fallbackQuad to estimated
+        }
+    }
 
     private fun detectGridQuad(bitmap: Bitmap): Pair<ZipQuad, Int>? {
         val origW = bitmap.width
         val origH = bitmap.height
         if (origW < 64 || origH < 64) return null
 
-        val maxDim = max(origW, origH)
-        val scale = 384.0 / maxDim.toDouble()
+        val minDim = kotlin.math.min(origW, origH).toDouble()
+        val maxDim = max(origW, origH).toDouble()
+        val scale = kotlin.math.min(1.0, kotlin.math.min(288.0 / minDim, 720.0 / maxDim))
         val sw = max(32, (origW * scale).roundToInt())
         val sh = max(32, (origH * scale).roundToInt())
         val gray = ZipImageTools.grayscale(bitmap, sw, sh)

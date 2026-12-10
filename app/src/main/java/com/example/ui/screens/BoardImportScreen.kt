@@ -12,7 +12,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -62,6 +64,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,6 +75,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -97,6 +101,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private enum class QuadCorner {
@@ -104,6 +111,13 @@ private enum class QuadCorner {
     TOP_RIGHT,
     BOTTOM_RIGHT,
     BOTTOM_LEFT
+}
+
+private enum class QuadEdge {
+    TOP,
+    RIGHT,
+    BOTTOM,
+    LEFT
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -414,11 +428,7 @@ fun BoardImportScreen(
                                     statusText = "Re-detecting grid…"
                                     scope.launch {
                                         val (newQuad, newSize) = withContext(Dispatchers.Default) {
-                                            val detected = ZipBoardRecognitionService.detectQuad(bitmap)
-                                                ?: ZipQuad.centeredSquare(bitmap.width, bitmap.height)
-                                            val estimated = ZipBoardRecognitionService.estimateBoardSize(bitmap, detected)
-                                                ?: boardSize
-                                            detected to estimated
+                                            ZipBoardRecognitionService.autoAlign(bitmap)
                                         }
                                         quad = newQuad
                                         boardSize = newSize
@@ -520,7 +530,7 @@ fun BoardImportScreen(
 }
 
 @Composable
-private fun QuadAlignmentCanvas(
+internal fun QuadAlignmentCanvas(
     bitmap: Bitmap,
     quad: ZipQuad,
     boardSize: Int,
@@ -530,38 +540,227 @@ private fun QuadAlignmentCanvas(
     val density = LocalDensity.current
     val aspect = bitmap.width.toFloat() / maxOf(1, bitmap.height).toFloat()
     val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+    val latestQuad by rememberUpdatedState(quad)
+    val latestOnQuadChange by rememberUpdatedState(onQuadChange)
+    var activeCorner by remember { mutableStateOf<QuadCorner?>(null) }
+    var activeEdge by remember { mutableStateOf<QuadEdge?>(null) }
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
     ) {
-        val boxW = with(density) { maxWidth.toPx() }
-        val boxH = with(density) { maxHeight.toPx() }
+        val handlePadDp = 24.dp
+        val handlePadPx = with(density) { handlePadDp.toPx() }
+        val availW = max(1f, with(density) { maxWidth.toPx() } - handlePadPx * 2f)
+        val availH = max(1f, with(density) { maxHeight.toPx() } - handlePadPx * 2f)
+
         val displayW: Float
         val displayH: Float
-        if (boxW / maxOf(1f, boxH) > aspect) {
-            displayH = boxH
-            displayW = boxH * aspect
+        if (availW / max(1f, availH) > aspect) {
+            displayH = availH
+            displayW = availH * aspect
         } else {
-            displayW = boxW
-            displayH = boxW / aspect
+            displayW = availW
+            displayH = availW / aspect
         }
         val widthDp = with(density) { displayW.toDp() }
         val heightDp = with(density) { displayH.toDp() }
+        val outerWidthDp = widthDp + handlePadDp * 2
+        val outerHeightDp = heightDp + handlePadDp * 2
+        val cornerHitRadiusPx = with(density) { 46.dp.toPx() }
+        val edgeHitRadiusPx = with(density) { 28.dp.toPx() }
 
         Box(
             modifier = Modifier
-                .size(widthDp, heightDp)
-                .clip(RoundedCornerShape(14.dp))
-        ) {
-            Image(
-                bitmap = imageBitmap,
-                contentDescription = "Puzzle screenshot",
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxSize()
-            )
+                .size(outerWidthDp, outerHeightDp)
+                .pointerInput(displayW, displayH, handlePadPx) {
+                    val safeW = max(1f, displayW)
+                    val safeH = max(1f, displayH)
+                    val minGap = 0.08f
 
-            Canvas(modifier = Modifier.fillMaxSize()) {
+                    fun toPx(p: NormalizedPoint) = Offset(p.x * safeW, p.y * safeH)
+
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val downImg = Offset(
+                            down.position.x - handlePadPx,
+                            down.position.y - handlePadPx
+                        )
+                        val startQuad = latestQuad
+                        val corners = listOf(
+                            QuadCorner.TOP_LEFT to toPx(startQuad.topLeft),
+                            QuadCorner.TOP_RIGHT to toPx(startQuad.topRight),
+                            QuadCorner.BOTTOM_RIGHT to toPx(startQuad.bottomRight),
+                            QuadCorner.BOTTOM_LEFT to toPx(startQuad.bottomLeft)
+                        )
+                        val closestCorner = corners.minBy { (_, pt) ->
+                            hypot(downImg.x - pt.x, downImg.y - pt.y)
+                        }
+                        val cornerDist = hypot(
+                            downImg.x - closestCorner.second.x,
+                            downImg.y - closestCorner.second.y
+                        )
+
+                        var selectedCorner: QuadCorner? = null
+                        var selectedEdge: QuadEdge? = null
+                        if (cornerDist <= cornerHitRadiusPx) {
+                            selectedCorner = closestCorner.first
+                        } else {
+                            val tl = toPx(startQuad.topLeft)
+                            val tr = toPx(startQuad.topRight)
+                            val br = toPx(startQuad.bottomRight)
+                            val bl = toPx(startQuad.bottomLeft)
+                            val edges = listOf(
+                                QuadEdge.TOP to distanceToSegment(downImg, tl, tr),
+                                QuadEdge.RIGHT to distanceToSegment(downImg, tr, br),
+                                QuadEdge.BOTTOM to distanceToSegment(downImg, bl, br),
+                                QuadEdge.LEFT to distanceToSegment(downImg, tl, bl)
+                            )
+                            val closestEdge = edges.minBy { it.second }
+                            if (closestEdge.second <= edgeHitRadiusPx) {
+                                selectedEdge = closestEdge.first
+                            }
+                        }
+
+                        if (selectedCorner == null && selectedEdge == null) {
+                            return@awaitEachGesture
+                        }
+
+                        activeCorner = selectedCorner
+                        activeEdge = selectedEdge
+                        down.consume()
+
+                        try {
+                            drag(down.id) { change ->
+                                change.consume()
+                                val curImg = Offset(
+                                    change.position.x - handlePadPx,
+                                    change.position.y - handlePadPx
+                                )
+                                val dxNorm = (curImg.x - downImg.x) / safeW
+                                val dyNorm = (curImg.y - downImg.y) / safeH
+
+                                val updated = when (selectedCorner) {
+                                    QuadCorner.TOP_LEFT -> {
+                                        val maxX = min(startQuad.topRight.x, startQuad.bottomRight.x) - minGap
+                                        val maxY = min(startQuad.bottomLeft.y, startQuad.bottomRight.y) - minGap
+                                        startQuad.copy(
+                                            topLeft = NormalizedPoint(
+                                                (startQuad.topLeft.x + dxNorm).coerceIn(0f, max(0f, maxX)),
+                                                (startQuad.topLeft.y + dyNorm).coerceIn(0f, max(0f, maxY))
+                                            )
+                                        )
+                                    }
+                                    QuadCorner.TOP_RIGHT -> {
+                                        val minX = max(startQuad.topLeft.x, startQuad.bottomLeft.x) + minGap
+                                        val maxY = min(startQuad.bottomRight.y, startQuad.bottomLeft.y) - minGap
+                                        startQuad.copy(
+                                            topRight = NormalizedPoint(
+                                                (startQuad.topRight.x + dxNorm).coerceIn(min(1f, minX), 1f),
+                                                (startQuad.topRight.y + dyNorm).coerceIn(0f, max(0f, maxY))
+                                            )
+                                        )
+                                    }
+                                    QuadCorner.BOTTOM_RIGHT -> {
+                                        val minX = max(startQuad.bottomLeft.x, startQuad.topLeft.x) + minGap
+                                        val minY = max(startQuad.topRight.y, startQuad.topLeft.y) + minGap
+                                        startQuad.copy(
+                                            bottomRight = NormalizedPoint(
+                                                (startQuad.bottomRight.x + dxNorm).coerceIn(min(1f, minX), 1f),
+                                                (startQuad.bottomRight.y + dyNorm).coerceIn(min(1f, minY), 1f)
+                                            )
+                                        )
+                                    }
+                                    QuadCorner.BOTTOM_LEFT -> {
+                                        val maxX = min(startQuad.bottomRight.x, startQuad.topRight.x) - minGap
+                                        val minY = max(startQuad.topLeft.y, startQuad.topRight.y) + minGap
+                                        startQuad.copy(
+                                            bottomLeft = NormalizedPoint(
+                                                (startQuad.bottomLeft.x + dxNorm).coerceIn(0f, max(0f, maxX)),
+                                                (startQuad.bottomLeft.y + dyNorm).coerceIn(min(1f, minY), 1f)
+                                            )
+                                        )
+                                    }
+                                    null -> when (selectedEdge) {
+                                        QuadEdge.TOP -> {
+                                            val maxDy = min(
+                                                startQuad.bottomLeft.y - startQuad.topLeft.y,
+                                                startQuad.bottomRight.y - startQuad.topRight.y
+                                            ) - minGap
+                                            val minDy = -min(startQuad.topLeft.y, startQuad.topRight.y)
+                                            val dy = dyNorm.coerceIn(minDy, max(minDy, maxDy))
+                                            startQuad.copy(
+                                                topLeft = startQuad.topLeft.copy(y = startQuad.topLeft.y + dy),
+                                                topRight = startQuad.topRight.copy(y = startQuad.topRight.y + dy)
+                                            )
+                                        }
+                                        QuadEdge.BOTTOM -> {
+                                            val minDy = -(min(
+                                                startQuad.bottomLeft.y - startQuad.topLeft.y,
+                                                startQuad.bottomRight.y - startQuad.topRight.y
+                                            ) - minGap)
+                                            val maxDy = 1f - max(startQuad.bottomLeft.y, startQuad.bottomRight.y)
+                                            val dy = dyNorm.coerceIn(min(minDy, maxDy), maxDy)
+                                            startQuad.copy(
+                                                bottomLeft = startQuad.bottomLeft.copy(y = startQuad.bottomLeft.y + dy),
+                                                bottomRight = startQuad.bottomRight.copy(y = startQuad.bottomRight.y + dy)
+                                            )
+                                        }
+                                        QuadEdge.LEFT -> {
+                                            val maxDx = min(
+                                                startQuad.topRight.x - startQuad.topLeft.x,
+                                                startQuad.bottomRight.x - startQuad.bottomLeft.x
+                                            ) - minGap
+                                            val minDx = -min(startQuad.topLeft.x, startQuad.bottomLeft.x)
+                                            val dx = dxNorm.coerceIn(minDx, max(minDx, maxDx))
+                                            startQuad.copy(
+                                                topLeft = startQuad.topLeft.copy(x = startQuad.topLeft.x + dx),
+                                                bottomLeft = startQuad.bottomLeft.copy(x = startQuad.bottomLeft.x + dx)
+                                            )
+                                        }
+                                        QuadEdge.RIGHT -> {
+                                            val minDx = -(min(
+                                                startQuad.topRight.x - startQuad.topLeft.x,
+                                                startQuad.bottomRight.x - startQuad.bottomLeft.x
+                                            ) - minGap)
+                                            val maxDx = 1f - max(startQuad.topRight.x, startQuad.bottomRight.x)
+                                            val dx = dxNorm.coerceIn(min(minDx, maxDx), maxDx)
+                                            startQuad.copy(
+                                                topRight = startQuad.topRight.copy(x = startQuad.topRight.x + dx),
+                                                bottomRight = startQuad.bottomRight.copy(x = startQuad.bottomRight.x + dx)
+                                            )
+                                        }
+                                        null -> startQuad
+                                    }
+                                }
+                                latestOnQuadChange(updated)
+                            }
+                        } finally {
+                            activeCorner = null
+                            activeEdge = null
+                        }
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .padding(handlePadDp)
+                    .size(widthDp, heightDp)
+                    .clip(RoundedCornerShape(12.dp))
+            ) {
+                Image(
+                    bitmap = imageBitmap,
+                    contentDescription = "Puzzle screenshot",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .padding(handlePadDp)
+                    .size(widthDp, heightDp)
+            ) {
                 val w = size.width
                 val h = size.height
 
@@ -623,115 +822,116 @@ private fun QuadAlignmentCanvas(
                     color = accent,
                     style = Stroke(width = 2.8f * density.density)
                 )
+
+                // Subtle midpoint pill bars so users see edges can also be dragged
+                val pillHalf = 10f * density.density
+                val pillStroke = 4.2f * density.density
+                fun drawEdgeGrab(a: Offset, b: Offset, edge: QuadEdge) {
+                    val mid = Offset((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f)
+                    val dx = b.x - a.x
+                    val dy = b.y - a.y
+                    val len = max(1f, hypot(dx, dy))
+                    val ux = (dx / len) * pillHalf
+                    val uy = (dy / len) * pillHalf
+                    drawLine(
+                        color = if (activeEdge == edge) Color.White else Color.White.copy(alpha = 0.85f),
+                        start = Offset(mid.x - ux, mid.y - uy),
+                        end = Offset(mid.x + ux, mid.y + uy),
+                        strokeWidth = if (activeEdge == edge) pillStroke * 1.3f else pillStroke,
+                        cap = StrokeCap.Round
+                    )
+                }
+                drawEdgeGrab(tl, tr, QuadEdge.TOP)
+                drawEdgeGrab(tr, br, QuadEdge.RIGHT)
+                drawEdgeGrab(bl, br, QuadEdge.BOTTOM)
+                drawEdgeGrab(tl, bl, QuadEdge.LEFT)
             }
 
             CornerHandle(
                 point = quad.topLeft,
+                originOffsetPx = handlePadPx,
                 containerWidthPx = displayW,
                 containerHeightPx = displayH,
                 accent = accent,
-                description = "Top left corner handle",
-                onDrag = { delta ->
-                    onQuadChange(
-                        quad.copy(
-                            topLeft = NormalizedPoint(
-                                (quad.topLeft.x + delta.x).coerceIn(0f, 1f),
-                                (quad.topLeft.y + delta.y).coerceIn(0f, 1f)
-                            )
-                        )
-                    )
-                }
+                isActive = activeCorner == QuadCorner.TOP_LEFT,
+                description = "Top left corner handle"
             )
             CornerHandle(
                 point = quad.topRight,
+                originOffsetPx = handlePadPx,
                 containerWidthPx = displayW,
                 containerHeightPx = displayH,
                 accent = accent,
-                description = "Top right corner handle",
-                onDrag = { delta ->
-                    onQuadChange(
-                        quad.copy(
-                            topRight = NormalizedPoint(
-                                (quad.topRight.x + delta.x).coerceIn(0f, 1f),
-                                (quad.topRight.y + delta.y).coerceIn(0f, 1f)
-                            )
-                        )
-                    )
-                }
+                isActive = activeCorner == QuadCorner.TOP_RIGHT,
+                description = "Top right corner handle"
             )
             CornerHandle(
                 point = quad.bottomRight,
+                originOffsetPx = handlePadPx,
                 containerWidthPx = displayW,
                 containerHeightPx = displayH,
                 accent = accent,
-                description = "Bottom right corner handle",
-                onDrag = { delta ->
-                    onQuadChange(
-                        quad.copy(
-                            bottomRight = NormalizedPoint(
-                                (quad.bottomRight.x + delta.x).coerceIn(0f, 1f),
-                                (quad.bottomRight.y + delta.y).coerceIn(0f, 1f)
-                            )
-                        )
-                    )
-                }
+                isActive = activeCorner == QuadCorner.BOTTOM_RIGHT,
+                description = "Bottom right corner handle"
             )
             CornerHandle(
                 point = quad.bottomLeft,
+                originOffsetPx = handlePadPx,
                 containerWidthPx = displayW,
                 containerHeightPx = displayH,
                 accent = accent,
-                description = "Bottom left corner handle",
-                onDrag = { delta ->
-                    onQuadChange(
-                        quad.copy(
-                            bottomLeft = NormalizedPoint(
-                                (quad.bottomLeft.x + delta.x).coerceIn(0f, 1f),
-                                (quad.bottomLeft.y + delta.y).coerceIn(0f, 1f)
-                            )
-                        )
-                    )
-                }
+                isActive = activeCorner == QuadCorner.BOTTOM_LEFT,
+                description = "Bottom left corner handle"
             )
         }
     }
 }
 
+private fun distanceToSegment(p: Offset, a: Offset, b: Offset): Float {
+    val abx = b.x - a.x
+    val aby = b.y - a.y
+    val lenSq = abx * abx + aby * aby
+    if (lenSq <= 1e-4f) return hypot(p.x - a.x, p.y - a.y)
+    val t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq).coerceIn(0f, 1f)
+    val projX = a.x + t * abx
+    val projY = a.y + t * aby
+    return hypot(p.x - projX, p.y - projY)
+}
+
 @Composable
 private fun CornerHandle(
     point: NormalizedPoint,
+    originOffsetPx: Float,
     containerWidthPx: Float,
     containerHeightPx: Float,
     accent: Color,
-    description: String,
-    onDrag: (NormalizedPoint) -> Unit
+    isActive: Boolean,
+    description: String
 ) {
     val density = LocalDensity.current
     val touchSizePx = with(density) { 48.dp.toPx() }
-    val xPx = (point.x * containerWidthPx - touchSizePx / 2f).roundToInt()
-    val yPx = (point.y * containerHeightPx - touchSizePx / 2f).roundToInt()
+    val xPx = (originOffsetPx + point.x * containerWidthPx - touchSizePx / 2f).roundToInt()
+    val yPx = (originOffsetPx + point.y * containerHeightPx - touchSizePx / 2f).roundToInt()
+    val dotSize = if (isActive) 26.dp else 22.dp
 
     Box(
         modifier = Modifier
             .offset { IntOffset(xPx, yPx) }
             .size(48.dp)
-            .pointerInput(containerWidthPx, containerHeightPx) {
-                detectDragGestures { change, dragAmount ->
-                    change.consume()
-                    onDrag(
-                        NormalizedPoint(
-                            x = dragAmount.x / maxOf(1f, containerWidthPx),
-                            y = dragAmount.y / maxOf(1f, containerHeightPx)
-                        )
-                    )
-                }
-            }
             .testTag(description.lowercase().replace(' ', '_')),
         contentAlignment = Alignment.Center
     ) {
+        if (isActive) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.25f))
+            )
+        }
         Box(
             modifier = Modifier
-                .size(22.dp)
+                .size(dotSize)
                 .clip(CircleShape)
                 .background(Color.White)
                 .border(3.dp, accent, CircleShape)

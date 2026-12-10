@@ -62,8 +62,9 @@ class ZiplineRecognitionTest {
         val raw = ImageIO.read(file)
         assertNotNull("Failed to decode $fileName", raw)
 
-        val maxDim = max(raw.width, raw.height)
-        val scale = 384.0 / maxDim.toDouble()
+        val minDim = kotlin.math.min(raw.width, raw.height).toDouble()
+        val maxDim = max(raw.width, raw.height).toDouble()
+        val scale = kotlin.math.min(1.0, kotlin.math.min(288.0 / minDim, 720.0 / maxDim))
         val sw = max(32, (raw.width * scale).roundToInt())
         val sh = max(32, (raw.height * scale).roundToInt())
         val small = scaleImage(raw, sw, sh)
@@ -167,5 +168,60 @@ class ZiplineRecognitionTest {
 
         val (solution, _) = ZipSolver.solveParallel(size, checkpoints, walls)
         assertEquals(36, solution.size)
+    }
+
+    @Test
+    fun recognizesDarkModeFullZiplineScreenshotWithWalls() = runBlocking {
+        val (size, checkpoints, walls) = runOfflinePipeline("Screenshot_2026-12-09-22-25-52-536_com.aistudio.zipline.rhaemx_1c1c2d0f.jpg")
+        assertEquals(6, size)
+
+        val expectedCheckpoints = mapOf(
+            1 to GridPoint(1, 3),
+            2 to GridPoint(5, 3),
+            3 to GridPoint(5, 2),
+            4 to GridPoint(3, 0),
+            5 to GridPoint(0, 3),
+            6 to GridPoint(5, 4),
+            7 to GridPoint(3, 4)
+        )
+        assertEquals("Zipline dark screenshot checkpoints mismatch", expectedCheckpoints, checkpoints)
+
+        val expectedWalls = setOf(
+            ZipWall(GridPoint(0, 1), GridPoint(1, 1)),
+            ZipWall(GridPoint(1, 2), GridPoint(1, 3)),
+            ZipWall(GridPoint(1, 4), GridPoint(1, 5)),
+            ZipWall(GridPoint(2, 1), GridPoint(3, 1)),
+            ZipWall(GridPoint(3, 0), GridPoint(3, 1)),
+            ZipWall(GridPoint(4, 0), GridPoint(4, 1)),
+            ZipWall(GridPoint(4, 1), GridPoint(4, 2)),
+            ZipWall(GridPoint(4, 2), GridPoint(4, 3))
+        )
+        assertEquals("Zipline dark screenshot walls mismatch", expectedWalls, walls)
+
+        val (solution, _) = ZipSolver.solveParallel(size, checkpoints, walls)
+        assertEquals(36, solution.size)
+    }
+
+    @Test
+    fun recognizesLinkedInChrome7x7Screenshot() = runBlocking {
+        val (size, checkpoints, walls) = runOfflinePipeline("Screenshot_2026-12-10-18-45-25-716_com.android.chrome_8434dca1.jpg")
+        assertEquals(7, size)
+
+        val expectedCheckpoints = mapOf(
+            1 to GridPoint(3, 3),
+            2 to GridPoint(1, 1),
+            3 to GridPoint(5, 5),
+            4 to GridPoint(6, 0),
+            5 to GridPoint(6, 6),
+            6 to GridPoint(0, 6),
+            7 to GridPoint(0, 0),
+            8 to GridPoint(4, 4),
+            9 to GridPoint(2, 2)
+        )
+        assertEquals("LinkedIn Chrome 7x7 checkpoints mismatch", expectedCheckpoints, checkpoints)
+        assertTrue("Expected no walls on LinkedIn 7x7, got $walls", walls.isEmpty())
+
+        val (solution, _) = ZipSolver.solveParallel(size, checkpoints, walls)
+        assertEquals(49, solution.size)
     }
 }
