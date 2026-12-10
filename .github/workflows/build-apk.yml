@@ -8,6 +8,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
 
     steps:
       - name: Checkout repository
@@ -97,3 +100,20 @@ jobs:
           name: zipline-release-aab
           path: app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: warn
+
+      - name: Publish GitHub Release with direct APK
+        if: success()
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Zipline-release.apk
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          gh release delete "$TAG" --yes >/dev/null 2>&1 || true
+          gh release create "$TAG" \
+            Zipline-release.apk \
+            app/build/outputs/bundle/release/app-release.aab \
+            --target "${GITHUB_SHA}" \
+            --title "Zipline Build #${GITHUB_RUN_NUMBER}" \
+            --notes "Tap **Zipline-release.apk** below to download and install directly on Android (no zip extraction needed)."
+
