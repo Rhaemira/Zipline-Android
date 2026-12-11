@@ -274,16 +274,17 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun touchBegan(point: GridPoint) {
-        if (!_uiState.value.canPlay) return
-        if (game.path.lastOrNull() == point) return
+    fun touchBegan(point: GridPoint): MoveResult {
+        if (!_uiState.value.canPlay) return MoveResult.REJECTED
+        if (game.path.lastOrNull() == point) return MoveResult.REJECTED
         if (game.isVisited(point)) {
             if (game.rewind(point)) {
                 afterRouteShortened()
+                return MoveResult.BACKTRACKED
             }
-            return
+            return MoveResult.REJECTED
         }
-        move(point)
+        return move(point)
     }
 
     fun move(point: GridPoint): MoveResult {

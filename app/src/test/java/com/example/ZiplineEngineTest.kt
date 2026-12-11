@@ -151,4 +151,74 @@ class ZiplineEngineTest {
         assertTrue(nextHint.cells.size >= 2)
         assertEquals(puzzle.solution[3], nextHint.cells[1])
     }
+
+    @Test
+    fun continuousBacktrackAndForwardAcrossCheckpointsWorks() {
+        val puzzle = ZipPuzzle.generate(
+            size = 4,
+            difficulty = ZipDifficulty.EASY,
+            seed = 105UL,
+            wallsEnabled = false
+        )
+        val game = ZipGame(puzzle)
+        val secondCpPos = puzzle.solution.indexOf(puzzle.checkpoints[2])
+        assertTrue(secondCpPos >= 1)
+
+        // Advance past checkpoint #2
+        val reachIdx = minOf(puzzle.solution.size - 2, secondCpPos + 2)
+        for (i in 0..reachIdx) {
+            assertEquals(MoveResult.ACCEPTED, game.move(puzzle.solution[i]))
+        }
+        val cpAfterAdvance = game.nextCheckpoint
+        assertTrue(cpAfterAdvance >= 3)
+
+        // Continuously backtrack back before checkpoint #2
+        val rewindTarget = maxOf(0, secondCpPos - 1)
+        for (i in (reachIdx - 1) downTo rewindTarget) {
+            assertEquals(MoveResult.BACKTRACKED, game.move(puzzle.solution[i]))
+        }
+        assertEquals(rewindTarget + 1, game.path.size)
+        assertEquals(2, game.nextCheckpoint)
+
+        // Immediately advance forward again past checkpoint #2 through completion
+        for (i in (rewindTarget + 1) until puzzle.solution.size - 1) {
+            assertEquals(MoveResult.ACCEPTED, game.move(puzzle.solution[i]))
+        }
+        assertEquals(MoveResult.COMPLETED, game.move(puzzle.solution.last()))
+        assertTrue(game.isComplete)
+    }
+
+    @Test
+    fun diagonalCornerCutBacktrackWorksAroundTurn() {
+        val p1 = com.example.model.GridPoint(0, 0)
+        val corner = com.example.model.GridPoint(0, 1)
+        val p2 = com.example.model.GridPoint(1, 1)
+        val p3 = com.example.model.GridPoint(3, 2)
+        val solution = ZipSolver.solve(
+            size = 4,
+            checkpoints = mapOf(1 to p1, 2 to p2, 3 to p3)
+        )
+        val puzzle = ZipPuzzle(
+            size = 4,
+            checkpoints = mapOf(1 to p1, 2 to p2, 3 to p3),
+            solution = solution,
+            seed = 1UL,
+            difficulty = ZipDifficulty.EASY
+        )
+        val game = ZipGame(puzzle)
+        assertEquals(MoveResult.ACCEPTED, game.move(p1))
+        assertEquals(MoveResult.ACCEPTED, game.move(corner))
+        assertEquals(MoveResult.ACCEPTED, game.move(p2))
+        assertEquals(3, game.nextCheckpoint)
+
+        // Drag diagonally across corner straight from p2 back to p1
+        assertEquals(MoveResult.BACKTRACKED, game.move(p1))
+        assertEquals(listOf(p1), game.path)
+        assertEquals(2, game.nextCheckpoint)
+
+        // Forward again through corner -> p2
+        assertEquals(MoveResult.ACCEPTED, game.move(corner))
+        assertEquals(MoveResult.ACCEPTED, game.move(p2))
+        assertEquals(3, game.nextCheckpoint)
+    }
 }

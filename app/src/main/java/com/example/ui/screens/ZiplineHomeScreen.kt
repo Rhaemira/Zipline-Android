@@ -140,7 +140,7 @@ fun ZiplineHomeScreen(
     uiState: ZipGameUiState,
     settings: ZipSettingsState,
     dailyState: ZipDailyChallengeState,
-    onTouchBegan: (GridPoint) -> Unit,
+    onTouchBegan: (GridPoint) -> MoveResult,
     onMove: (GridPoint) -> MoveResult,
     onTogglePause: () -> Unit,
     onUndo: () -> Unit,

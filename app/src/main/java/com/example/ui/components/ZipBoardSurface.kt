@@ -73,7 +73,7 @@ import kotlin.math.hypot
 fun ZipBoardSurface(
     uiState: ZipGameUiState,
     hapticsEnabled: Boolean,
-    onTouchBegan: (GridPoint) -> Unit,
+    onTouchBegan: (GridPoint) -> MoveResult,
     onMove: (GridPoint) -> MoveResult,
     onTogglePause: () -> Unit,
     modifier: Modifier = Modifier
@@ -85,6 +85,8 @@ fun ZipBoardSurface(
 
     val currentUiState by rememberUpdatedState(uiState)
     val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val currentOnTouchBegan by rememberUpdatedState(onTouchBegan)
+    val currentOnMove by rememberUpdatedState(onMove)
 
     var trackedPuzzle by remember { mutableStateOf<ZipPuzzle?>(null) }
     var prevPathSize by remember { mutableIntStateOf(uiState.path.size) }
@@ -105,28 +107,37 @@ fun ZipBoardSurface(
         }
 
         val newSize = uiState.path.size
-        if (newSize != prevPathSize) {
-            when {
-                newSize == prevPathSize + 1 -> {
-                    if (userRouteAnim.value < prevPathSize.toFloat() - 0.5f) {
-                        userRouteAnim.snapTo(prevPathSize.toFloat().coerceAtLeast(1f))
-                    }
-                    userRouteAnim.animateTo(
-                        targetValue = newSize.toFloat(),
-                        animationSpec = tween(durationMillis = 40, easing = LinearOutSlowInEasing)
-                    )
-                }
-                newSize == prevPathSize - 1 -> {
-                    userRouteAnim.animateTo(
-                        targetValue = newSize.toFloat(),
-                        animationSpec = tween(durationMillis = 35, easing = LinearOutSlowInEasing)
-                    )
-                }
-                else -> {
-                    userRouteAnim.snapTo(newSize.toFloat())
-                }
+        val delta = newSize - prevPathSize
+        prevPathSize = newSize
+
+        when {
+            newSize == 0 -> {
+                userRouteAnim.snapTo(0f)
             }
-            prevPathSize = newSize
+            delta in 1..2 -> {
+                if (userRouteAnim.value < (newSize - 2).toFloat().coerceAtLeast(1f)) {
+                    userRouteAnim.snapTo((newSize - 1).toFloat().coerceAtLeast(1f))
+                }
+                userRouteAnim.animateTo(
+                    targetValue = newSize.toFloat(),
+                    animationSpec = tween(durationMillis = 40, easing = LinearOutSlowInEasing)
+                )
+            }
+            delta in -2..-1 -> {
+                userRouteAnim.animateTo(
+                    targetValue = newSize.toFloat(),
+                    animationSpec = tween(durationMillis = 35, easing = LinearOutSlowInEasing)
+                )
+            }
+            delta == 0 && userRouteAnim.value != newSize.toFloat() -> {
+                userRouteAnim.animateTo(
+                    targetValue = newSize.toFloat(),
+                    animationSpec = tween(durationMillis = 30, easing = LinearOutSlowInEasing)
+                )
+            }
+            delta != 0 -> {
+                userRouteAnim.snapTo(newSize.toFloat())
+            }
         }
     }
 
@@ -349,13 +360,18 @@ fun ZipBoardSurface(
                         down.consume()
                         var lastLocation = down.position
                         val startCell = coreCell(down.position, cellSize, requireCore = false)
-                        var lastCell: GridPoint? = null
+                        var lastCell: GridPoint? = currentUiState.path.lastOrNull()
+                        var lastRejectedCell: GridPoint? = null
                         if (startCell != null) {
-                            val sizeBefore = currentUiState.path.size
-                            onTouchBegan(startCell)
-                            lastCell = currentUiState.path.lastOrNull() ?: startCell
-                            if (currentHapticsEnabled && currentUiState.path.size != sizeBefore) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            val beginRes = currentOnTouchBegan(startCell)
+                            if (beginRes != MoveResult.REJECTED) {
+                                lastCell = startCell
+                                lastRejectedCell = null
+                                if (currentHapticsEnabled && beginRes != MoveResult.COMPLETED) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                            } else if (startCell != lastCell) {
+                                lastRejectedCell = startCell
                             }
                         }
 
@@ -377,13 +393,20 @@ fun ZipBoardSurface(
                                     y = lastLocation.y + (loc.y - lastLocation.y) * fraction
                                 )
                                 val pt = coreCell(sample, cSize, requireCore = true) ?: continue
-                                if (pt == lastCell) continue
-                                val moveRes = onMove(pt)
+                                if (pt == lastCell) {
+                                    lastRejectedCell = null
+                                    continue
+                                }
+                                if (pt == lastRejectedCell) continue
+                                val moveRes = currentOnMove(pt)
                                 if (moveRes != MoveResult.REJECTED) {
-                                    lastCell = currentUiState.path.lastOrNull() ?: pt
+                                    lastCell = pt
+                                    lastRejectedCell = null
                                     if (currentHapticsEnabled && moveRes != MoveResult.COMPLETED) {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
+                                } else {
+                                    lastRejectedCell = pt
                                 }
                             }
                             lastLocation = loc

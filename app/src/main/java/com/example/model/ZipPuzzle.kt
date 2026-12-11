@@ -351,13 +351,26 @@ class ZipGame(val puzzle: ZipPuzzle) {
     fun move(to: GridPoint): MoveResult {
         if (isComplete || !puzzle.contains(to)) return MoveResult.REJECTED
 
+        val last = _path.lastOrNull()
         if (_path.size > 1 && _path[_path.size - 2] == to) {
             val removed = _path.removeAt(_path.size - 1)
             visitedCells.remove(removed)
             return MoveResult.BACKTRACKED
         }
 
-        val last = _path.lastOrNull()
+        if (_path.size > 2 &&
+            _path[_path.size - 3] == to &&
+            last != null &&
+            abs(last.row - to.row) == 1 &&
+            abs(last.column - to.column) == 1
+        ) {
+            repeat(2) {
+                val removed = _path.removeAt(_path.size - 1)
+                visitedCells.remove(removed)
+            }
+            return MoveResult.BACKTRACKED
+        }
+
         if (last == null) {
             if (puzzle.numberAt(to) != 1) return MoveResult.REJECTED
             _path.add(to)
