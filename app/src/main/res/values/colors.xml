@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="zip_window_light">#FFF3F3F8</color>
+    <color name="zip_window_dark">#FF0E0E16</color>
+</resources>

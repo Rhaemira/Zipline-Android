@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.core.net.toUri
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,6 +66,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -459,29 +462,31 @@ private fun DailyHeroCard(
 
 @Composable
 private fun MiniBoardPreview(size: Int, accent: Color) {
-    Column(
+    val activeColor = remember(accent) { accent.copy(alpha = 0.75f) }
+    val idleColor = remember(accent) { accent.copy(alpha = 0.16f) }
+    Canvas(
         modifier = Modifier
             .size(88.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(accent.copy(alpha = 0.08f))
-            .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+            .padding(8.dp)
     ) {
+        if (size <= 0) return@Canvas
+        val gap = 3.dp.toPx()
+        val cellW = (this.size.width - gap * (size - 1)) / size.toFloat()
+        val cellH = (this.size.height - gap * (size - 1)) / size.toFloat()
+        val side = minOf(cellW, cellH).coerceAtLeast(0f)
+        val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
         for (r in 0 until size) {
-            Row(
-                modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                for (c in 0 until size) {
-                    val idx = r * size + c
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(accent.copy(alpha = if (idx % 3 == 0) 0.75f else 0.16f))
-                    )
-                }
+            val top = r * (side + gap)
+            for (c in 0 until size) {
+                val idx = r * size + c
+                drawRoundRect(
+                    color = if (idx % 3 == 0) activeColor else idleColor,
+                    topLeft = Offset(c * (side + gap), top),
+                    size = Size(side, side),
+                    cornerRadius = radius
+                )
             }
         }
     }

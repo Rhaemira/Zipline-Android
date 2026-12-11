@@ -2,20 +2,33 @@ package com.example
 
 import android.Manifest
 import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.data.ZipAppearance
 import com.example.notifications.ZipReminderScheduler
 import com.example.ui.screens.BoardEditorScreen
 import com.example.ui.screens.BoardImportScreen
@@ -34,6 +47,8 @@ private object Routes {
     const val SETTINGS = "settings"
 }
 
+private val NavEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 class MainActivity : ComponentActivity() {
     private val viewModel: ZipGameViewModel by viewModels()
     private val deepLinkTarget = MutableStateFlow<String?>(null)
@@ -50,6 +65,34 @@ class MainActivity : ComponentActivity() {
             val dailyState by viewModel.dailyState.collectAsStateWithLifecycle()
             val pendingEditorBoard by viewModel.pendingEditorBoard.collectAsStateWithLifecycle()
             val pendingDeepLink by deepLinkTarget.collectAsStateWithLifecycle()
+
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (settings.appearance) {
+                ZipAppearance.SYSTEM -> systemDark
+                ZipAppearance.LIGHT -> false
+                ZipAppearance.DARK -> true
+            }
+
+            DisposableEffect(isDark) {
+                val darkScrim = AndroidColor.TRANSPARENT
+                val lightScrim = AndroidColor.TRANSPARENT
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(darkScrim)
+                    } else {
+                        SystemBarStyle.light(lightScrim, lightScrim)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(darkScrim)
+                    } else {
+                        SystemBarStyle.light(lightScrim, lightScrim)
+                    }
+                )
+                window.setBackgroundDrawable(
+                    ColorDrawable(if (isDark) 0xFF0E0E16.toInt() else 0xFFF3F3F8.toInt())
+                )
+                onDispose {}
+            }
 
             val livePermissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
@@ -98,11 +141,41 @@ class MainActivity : ComponentActivity() {
 
                 NavHost(
                     navController = navController,
-                    startDestination = Routes.HOME
+                    startDestination = Routes.HOME,
+                    modifier = Modifier.fillMaxSize(),
+                    enterTransition = {
+                        slideIntoContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(240, easing = NavEase),
+                            initialOffset = { fullWidth -> (fullWidth * 0.16f).toInt() }
+                        ) + fadeIn(tween(200, easing = NavEase))
+                    },
+                    exitTransition = {
+                        slideOutOfContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.Start,
+                            animationSpec = tween(240, easing = NavEase),
+                            targetOffset = { fullWidth -> (fullWidth * 0.08f).toInt() }
+                        ) + fadeOut(tween(160))
+                    },
+                    popEnterTransition = {
+                        slideIntoContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(240, easing = NavEase),
+                            initialOffset = { fullWidth -> (fullWidth * 0.08f).toInt() }
+                        ) + fadeIn(tween(200, easing = NavEase))
+                    },
+                    popExitTransition = {
+                        slideOutOfContainer(
+                            towards = AnimatedContentTransitionScope.SlideDirection.End,
+                            animationSpec = tween(220, easing = NavEase),
+                            targetOffset = { fullWidth -> (fullWidth * 0.16f).toInt() }
+                        ) + fadeOut(tween(150))
+                    }
                 ) {
                     composable(Routes.HOME) {
                         ZiplineHomeScreen(
                             uiState = uiState,
+                            elapsedSecondsFlow = viewModel.elapsedSecondsFlow,
                             settings = settings,
                             dailyState = dailyState,
                             onTouchBegan = viewModel::touchBegan,

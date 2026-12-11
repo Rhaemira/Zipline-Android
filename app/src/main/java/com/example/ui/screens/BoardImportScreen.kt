@@ -1,13 +1,20 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.MediaStore
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -96,6 +103,7 @@ import com.example.model.NormalizedPoint
 import com.example.model.RecognizedBoard
 import com.example.model.ZipQuad
 import com.example.recognition.ZipBoardRecognitionService
+import com.example.ui.components.InAppCameraCapture
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -148,13 +156,9 @@ fun BoardImportScreen(
     var isProcessing by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    var showInAppCamera by rememberSaveable { mutableStateOf(false) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraUriString by rememberSaveable { mutableStateOf<String?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            loadedBitmap?.recycle()
-        }
-    }
 
     fun loadFromUri(uri: Uri) {
         isProcessing = true
@@ -163,7 +167,6 @@ fun BoardImportScreen(
         scope.launch {
             try {
                 val prepared = ZipBoardRecognitionService.prepare(context, uri)
-                loadedBitmap?.recycle()
                 loadedBitmap = prepared.bitmap
                 quad = prepared.quad
                 boardSize = prepared.estimatedSize
@@ -185,21 +188,49 @@ fun BoardImportScreen(
         }
     }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
+    val systemCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
         val uriString = pendingCameraUriString
-        if (success && !uriString.isNullOrBlank()) {
+        val capturedFile = pendingCameraPath?.let { File(it) }
+        val fileHasContent = capturedFile != null && capturedFile.exists() && capturedFile.length() > 1024L
+        if ((result.resultCode == Activity.RESULT_OK || fileHasContent) && !uriString.isNullOrBlank()) {
             loadFromUri(uriString.toUri())
+        } else if (capturedFile != null && capturedFile.exists() && capturedFile.length() == 0L) {
+            capturedFile.delete()
         }
     }
 
-    fun launchCameraCapture() {
+    fun launchSystemCameraFallback() {
         try {
-            val photoUri = createTempCameraUri(context)
+            val (captureFile, photoUri) = createTempCameraTarget(context)
+            pendingCameraPath = captureFile.absolutePath
             pendingCameraUriString = photoUri.toString()
-            cameraLauncher.launch(photoUri)
+
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, photoUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+            val matches = context.packageManager.queryIntentActivities(
+                intent,
+                PackageManager.MATCH_DEFAULT_ONLY
+            )
+            if (matches.isEmpty()) {
+                errorMessage = "No system camera app is available on this device."
+                return
+            }
+            for (resolveInfo in matches) {
+                val pkg = resolveInfo.activityInfo?.packageName ?: continue
+                context.grantUriPermission(
+                    pkg,
+                    photoUri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            showInAppCamera = false
+            systemCameraLauncher.launch(intent)
         } catch (e: Exception) {
+            showInAppCamera = false
             errorMessage = e.message ?: "Camera is unavailable on this device."
         }
     }
@@ -208,16 +239,20 @@ fun BoardImportScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            launchCameraCapture()
+            showInAppCamera = true
         } else {
-            errorMessage = "Camera permission is required to photograph a puzzle board."
+            launchSystemCameraFallback()
         }
     }
 
     fun requestPhotoPick() {
-        photoPickerLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-        )
+        try {
+            photoPickerLauncher.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            )
+        } catch (_: ActivityNotFoundException) {
+            errorMessage = "No photo picker is available on this device."
+        }
     }
 
     fun requestCamera() {
@@ -226,7 +261,7 @@ fun BoardImportScreen(
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            launchCameraCapture()
+            showInAppCamera = true
         } else {
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
@@ -517,6 +552,26 @@ fun BoardImportScreen(
         }
     }
 
+    AnimatedVisibility(
+        visible = showInAppCamera,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        InAppCameraCapture(
+            accent = accent,
+            onPhotoCaptured = { uri ->
+                showInAppCamera = false
+                loadFromUri(uri)
+            },
+            onFallbackSystemCamera = {
+                launchSystemCameraFallback()
+            },
+            onClose = {
+                showInAppCamera = false
+            }
+        )
+    }
+
     if (errorMessage != null) {
         AlertDialog(
             onDismissRequest = { errorMessage = null },
@@ -544,6 +599,8 @@ internal fun QuadAlignmentCanvas(
     val latestOnQuadChange by rememberUpdatedState(onQuadChange)
     var activeCorner by remember { mutableStateOf<QuadCorner?>(null) }
     var activeEdge by remember { mutableStateOf<QuadEdge?>(null) }
+    val scrimPath = remember { Path() }
+    val outlinePath = remember { Path() }
 
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
@@ -772,20 +829,18 @@ internal fun QuadAlignmentCanvas(
                 val bl = toOffset(quad.bottomLeft)
 
                 // Dim outside the quad
-                val scrimPath = Path().apply {
-                    fillType = PathFillType.EvenOdd
-                    moveTo(0f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w, h)
-                    lineTo(0f, h)
-                    close()
-
-                    moveTo(tl.x, tl.y)
-                    lineTo(tr.x, tr.y)
-                    lineTo(br.x, br.y)
-                    lineTo(bl.x, bl.y)
-                    close()
-                }
+                scrimPath.rewind()
+                scrimPath.fillType = PathFillType.EvenOdd
+                scrimPath.moveTo(0f, 0f)
+                scrimPath.lineTo(w, 0f)
+                scrimPath.lineTo(w, h)
+                scrimPath.lineTo(0f, h)
+                scrimPath.close()
+                scrimPath.moveTo(tl.x, tl.y)
+                scrimPath.lineTo(tr.x, tr.y)
+                scrimPath.lineTo(br.x, br.y)
+                scrimPath.lineTo(bl.x, bl.y)
+                scrimPath.close()
                 drawPath(path = scrimPath, color = Color.Black.copy(alpha = 0.45f))
 
                 // Grid lines warped by homography
@@ -810,15 +865,14 @@ internal fun QuadAlignmentCanvas(
                 }
 
                 // Quad outline
-                val outline = Path().apply {
-                    moveTo(tl.x, tl.y)
-                    lineTo(tr.x, tr.y)
-                    lineTo(br.x, br.y)
-                    lineTo(bl.x, bl.y)
-                    close()
-                }
+                outlinePath.rewind()
+                outlinePath.moveTo(tl.x, tl.y)
+                outlinePath.lineTo(tr.x, tr.y)
+                outlinePath.lineTo(br.x, br.y)
+                outlinePath.lineTo(bl.x, bl.y)
+                outlinePath.close()
                 drawPath(
-                    path = outline,
+                    path = outlinePath,
                     color = accent,
                     style = Stroke(width = 2.8f * density.density)
                 )
@@ -939,12 +993,13 @@ private fun CornerHandle(
     }
 }
 
-private fun createTempCameraUri(context: Context): Uri {
+private fun createTempCameraTarget(context: Context): Pair<File, Uri> {
     val capturesDir = File(context.cacheDir, "captures").apply { mkdirs() }
     val file = File(capturesDir, "zipline_capture_${System.currentTimeMillis()}.jpg")
-    return FileProvider.getUriForFile(
+    val uri = FileProvider.getUriForFile(
         context,
         "${BuildConfig.APPLICATION_ID}.fileprovider",
         file
     )
+    return file to uri
 }

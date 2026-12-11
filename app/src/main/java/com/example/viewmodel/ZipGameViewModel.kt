@@ -148,6 +148,9 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
     private val _uiState: MutableStateFlow<ZipGameUiState>
     val uiState: StateFlow<ZipGameUiState>
 
+    private val _elapsedSecondsFlow = MutableStateFlow(0.0)
+    val elapsedSecondsFlow: StateFlow<Double> = _elapsedSecondsFlow.asStateFlow()
+
     private var accumulatedSeconds: Double = 0.0
     private var runningSinceMillis: Long? = null
     private var liveDismissedForSession: Boolean = false
@@ -206,7 +209,7 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
             while (isActive) {
                 delay(250L)
                 if (runningSinceMillis != null) {
-                    _uiState.value = _uiState.value.copy(elapsedSeconds = currentElapsed())
+                    _elapsedSecondsFlow.value = currentElapsed().toInt().toDouble()
                 }
             }
         }
@@ -224,12 +227,12 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
             liveDismissedForSession = false
         }
         if (liveDismissedForSession) return
-        val st = _uiState.value.copy(elapsedSeconds = currentElapsed())
-        _uiState.value = st
+        val elapsedNow = currentElapsed()
+        val liveState = _uiState.value.copy(elapsedSeconds = elapsedNow)
         val settings = settingsStore.state.value
         ZipLiveActivityController.update(
             context = getApplication(),
-            state = st,
+            state = liveState,
             accent = settings.accent,
             liveActivityEnabled = settings.liveActivityEnabled,
             isAppInForeground = isAppForeground
@@ -248,6 +251,11 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
         rejectionIncrement: Int = 0
     ) {
         val prev = _uiState.value
+        val snapElapsed = if (phase == ZipSessionPhase.PAUSED || phase == ZipSessionPhase.READY) {
+            accumulatedSeconds
+        } else {
+            prev.elapsedSeconds
+        }
         _uiState.value = prev.copy(
             puzzle = game.puzzle,
             path = game.path,
@@ -255,7 +263,7 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
             nextCheckpoint = game.nextCheckpoint,
             phase = phase,
             rejectionCount = prev.rejectionCount + rejectionIncrement,
-            elapsedSeconds = currentElapsed()
+            elapsedSeconds = snapElapsed
         )
         if (prev.phase != phase ||
             prev.path.size != game.path.size ||
@@ -741,6 +749,7 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
             showCompletion = true,
             elapsedSeconds = time
         )
+        _elapsedSecondsFlow.value = time
         publishWidgetStats()
         pushLiveActivityUpdate()
     }
@@ -748,17 +757,20 @@ class ZipGameViewModel(application: Application) : AndroidViewModel(application)
     private fun startTimer() {
         if (runningSinceMillis != null || game.path.isEmpty()) return
         runningSinceMillis = System.currentTimeMillis()
+        _elapsedSecondsFlow.value = currentElapsed().toInt().toDouble()
     }
 
     private fun freezeClock() {
         val start = runningSinceMillis ?: return
         accumulatedSeconds += (System.currentTimeMillis() - start).toDouble() / 1000.0
         runningSinceMillis = null
+        _elapsedSecondsFlow.value = accumulatedSeconds
     }
 
     private fun resetClock() {
         accumulatedSeconds = 0.0
         runningSinceMillis = null
+        _elapsedSecondsFlow.value = 0.0
     }
 
     companion object {

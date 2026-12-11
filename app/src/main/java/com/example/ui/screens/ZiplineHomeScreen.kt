@@ -7,6 +7,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -100,13 +101,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -159,7 +162,8 @@ fun ZiplineHomeScreen(
     onOpenManualEditor: () -> Unit,
     onOpenPhotoImport: () -> Unit,
     onOpenDailyChallenge: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    elapsedSecondsFlow: StateFlow<Double>? = null
 ) {
     val palette = LocalZipPalette.current
     val context = LocalContext.current
@@ -172,33 +176,36 @@ fun ZiplineHomeScreen(
 
     val accent = settings.accent.color
     val accentLight = settings.accent.lightColor
+    val accentGradient = remember(accentLight, accent) {
+        Brush.linearGradient(listOf(accentLight, accent))
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .drawBehind {
-                if (size.width <= 0f || size.height <= 0f) return@drawBehind
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            accent.copy(alpha = if (palette.isDark) 0.18f else 0.10f),
-                            Color.Transparent
-                        ),
-                        center = Offset(0f, 0f),
-                        radius = maxOf(1f, size.maxDimension * 0.75f)
-                    )
+            .drawWithCache {
+                val radial = Brush.radialGradient(
+                    colors = listOf(
+                        accent.copy(alpha = if (palette.isDark) 0.18f else 0.10f),
+                        Color.Transparent
+                    ),
+                    center = Offset(0f, 0f),
+                    radius = maxOf(1f, size.maxDimension * 0.75f)
                 )
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            accent.copy(alpha = if (palette.isDark) 0.20f else 0.12f),
-                            Color.Transparent
-                        ),
-                        startY = 0f,
-                        endY = size.height * 0.45f
-                    )
+                val vertical = Brush.verticalGradient(
+                    colors = listOf(
+                        accent.copy(alpha = if (palette.isDark) 0.20f else 0.12f),
+                        Color.Transparent
+                    ),
+                    startY = 0f,
+                    endY = size.height * 0.45f
                 )
+                onDrawBehind {
+                    if (size.width <= 0f || size.height <= 0f) return@onDrawBehind
+                    drawRect(brush = radial)
+                    drawRect(brush = vertical)
+                }
             }
     ) {
         Scaffold(
@@ -222,9 +229,7 @@ fun ZiplineHomeScreen(
                                 modifier = Modifier
                                     .size(28.dp)
                                     .clip(RoundedCornerShape(9.dp))
-                                    .background(
-                                        Brush.linearGradient(listOf(accentLight, accent))
-                                    ),
+                                    .background(accentGradient),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -304,6 +309,7 @@ fun ZiplineHomeScreen(
                 ) {
                     StatusHudCard(
                         uiState = uiState,
+                        elapsedSecondsFlow = elapsedSecondsFlow,
                         accent = accent,
                         onTogglePause = onTogglePause
                     )
@@ -370,7 +376,11 @@ fun ZiplineHomeScreen(
             }
         }
 
-        if (uiState.isGenerating) {
+        AnimatedVisibility(
+            visible = uiState.isGenerating,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(150))
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -567,12 +577,14 @@ fun ZiplineHomeScreen(
 @Composable
 private fun StatusHudCard(
     uiState: ZipGameUiState,
+    elapsedSecondsFlow: StateFlow<Double>?,
     accent: Color,
     onTogglePause: () -> Unit
 ) {
     val palette = LocalZipPalette.current
     val animatedProgress by animateFloatAsState(
         targetValue = uiState.progress,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "boardProgress"
     )
     val canTogglePause = uiState.hasStarted && !uiState.isComplete && !uiState.isShowingSolution
@@ -614,15 +626,9 @@ private fun StatusHudCard(
                         tint = accent,
                         modifier = Modifier.size(18.dp)
                     )
-                    Text(
-                        text = ZipGameViewModel.formatDuration(uiState.elapsedSeconds),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 18.sp,
-                            fontFeatureSettings = "tnum"
-                        )
+                    TimerLabel(
+                        elapsedSecondsFlow = elapsedSecondsFlow,
+                        fallbackSeconds = uiState.elapsedSeconds
                     )
                     if (uiState.phase == ZipSessionPhase.PLAYING) {
                         Box(
@@ -683,6 +689,28 @@ private fun StatusHudCard(
             }
         }
     }
+}
+
+@Composable
+private fun TimerLabel(
+    elapsedSecondsFlow: StateFlow<Double>?,
+    fallbackSeconds: Double
+) {
+    val liveSeconds = if (elapsedSecondsFlow != null) {
+        elapsedSecondsFlow.collectAsStateWithLifecycle().value
+    } else {
+        fallbackSeconds
+    }
+    Text(
+        text = ZipGameViewModel.formatDuration(liveSeconds),
+        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.titleMedium.copy(
+            fontFamily = JetBrainsMonoFontFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            fontFeatureSettings = "tnum"
+        )
+    )
 }
 
 @Composable

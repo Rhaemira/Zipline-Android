@@ -2,7 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -106,17 +106,25 @@ fun ZipBoardSurface(
 
         val newSize = uiState.path.size
         if (newSize != prevPathSize) {
-            if (currentHapticsEnabled && newSize > 0 && !uiState.isComplete) {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            }
-            if (newSize == prevPathSize + 1) {
-                userRouteAnim.snapTo(prevPathSize.toFloat().coerceAtLeast(1f))
-                userRouteAnim.animateTo(
-                    targetValue = newSize.toFloat(),
-                    animationSpec = tween(durationMillis = 65, easing = FastOutSlowInEasing)
-                )
-            } else {
-                userRouteAnim.snapTo(newSize.toFloat())
+            when {
+                newSize == prevPathSize + 1 -> {
+                    if (userRouteAnim.value < prevPathSize.toFloat() - 0.5f) {
+                        userRouteAnim.snapTo(prevPathSize.toFloat().coerceAtLeast(1f))
+                    }
+                    userRouteAnim.animateTo(
+                        targetValue = newSize.toFloat(),
+                        animationSpec = tween(durationMillis = 40, easing = LinearOutSlowInEasing)
+                    )
+                }
+                newSize == prevPathSize - 1 -> {
+                    userRouteAnim.animateTo(
+                        targetValue = newSize.toFloat(),
+                        animationSpec = tween(durationMillis = 35, easing = LinearOutSlowInEasing)
+                    )
+                }
+                else -> {
+                    userRouteAnim.snapTo(newSize.toFloat())
+                }
             }
             prevPathSize = newSize
         }
@@ -343,8 +351,12 @@ fun ZipBoardSurface(
                         val startCell = coreCell(down.position, cellSize, requireCore = false)
                         var lastCell: GridPoint? = null
                         if (startCell != null) {
+                            val sizeBefore = currentUiState.path.size
                             onTouchBegan(startCell)
                             lastCell = currentUiState.path.lastOrNull() ?: startCell
+                            if (currentHapticsEnabled && currentUiState.path.size != sizeBefore) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
                         }
 
                         while (true) {
@@ -369,6 +381,9 @@ fun ZipBoardSurface(
                                 val moveRes = onMove(pt)
                                 if (moveRes != MoveResult.REJECTED) {
                                     lastCell = currentUiState.path.lastOrNull() ?: pt
+                                    if (currentHapticsEnabled && moveRes != MoveResult.COMPLETED) {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
                                 }
                             }
                             lastLocation = loc
